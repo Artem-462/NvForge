@@ -1,0 +1,7 @@
+namespace NvForge.Core.Models;
+
+public sealed record AppSettings
+{
+    public int SchemaVersion { get; init; } = 1;
+    public bool EnableExperimentalLab { get; init; }
+}

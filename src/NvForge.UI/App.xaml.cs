@@ -1,0 +1,148 @@
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using NvForge.Core.Experimental;
+using NvForge.Core.Infrastructure;
+using NvForge.Core.Localization;
+using NvForge.Core.Logging;
+using NvForge.Core.Services;
+using NvForge.Core.Tweaks;
+using NvForge.UI.Localization;
+using NvForge.UI.Theming;
+using NvForge.UI.ViewModels;
+using Wpf.Ui.Appearance;
+
+namespace NvForge.UI;
+
+/// <summary>
+/// Application entry point configuring services, localization, and Fluent theming.
+/// </summary>
+public partial class App : Application
+{
+    private DiagnosticLogger? _logger;
+    private MainViewModel? _mainViewModel;
+    private NativeNvApiDrsClient? _nvApiDrsClient;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        ApplicationThemeManager.Apply(ApplicationTheme.Dark, Wpf.Ui.Controls.WindowBackdropType.Mica, updateAccent: true);
+        ThemePaletteManager.Apply(isDark: true);
+
+        string localesDir = Path.Combine(AppContext.BaseDirectory, "Locales");
+        Assembly uiAssembly = typeof(App).Assembly;
+        var localization = new LocalizationService(
+            localesDir,
+            lang => uiAssembly.GetManifestResourceStream($"NvForge.UI.Locales.{lang}.json"));
+        LocalizationHolder.Initialize(localization);
+
+        _logger = new DiagnosticLogger();
+        _logger.LogInfo("App", "NvForge v0.3.0 initialized in Dry-Run Mode (Safe Preview).");
+
+        var envProvider = new WindowsEnvironmentPathProvider();
+        var privilegeChecker = new WindowsPrivilegeChecker();
+        var bootModeProvider = new WindowsBootModeProvider();
+        var commandRunner = new WindowsSystemCommandRunner();
+        var shellLauncher = new WindowsShellLauncher();
+        var pnpEnumerator = new WmiPnpDriverEnumerator();
+        var pciEnumerator = new WmiPciDeviceEnumerator();
+        var serviceOperator = new WindowsServiceOperator(commandRunner);
+        var taskOperator = new WindowsScheduledTaskOperator(commandRunner, envProvider);
+        var registryOperator = new WindowsRegistryOperator();
+        var fileSystem = new WindowsFileSystemOperator();
+        var restorePointProvider = new WmiRestorePointProvider();
+        _nvApiDrsClient = new NativeNvApiDrsClient();
+        var nvmlClient = new NativeNvmlClient();
+
+        var settingsService = new AppSettingsService(fileSystem, envProvider, _logger);
+        var diagnosticService = new HardwareDiagnosticService(_logger, appVersion: "0.3.0");
+        var purgeService = new NvPurgeService(
+            pnpEnumerator,
+            serviceOperator,
+            taskOperator,
+            registryOperator,
+            fileSystem,
+            commandRunner,
+            bootModeProvider,
+            restorePointProvider,
+            privilegeChecker,
+            envProvider,
+            _logger);
+
+        var stripperService = new DriverStripperService(
+            commandRunner,
+            fileSystem,
+            envProvider,
+            _logger);
+
+        var cacheService = new CacheCleanerService(
+            fileSystem,
+            privilegeChecker,
+            envProvider,
+            _logger);
+
+        var safeTweaksService = new SafeTweaksService(
+            pciEnumerator,
+            registryOperator,
+            serviceOperator,
+            taskOperator,
+            _nvApiDrsClient,
+            fileSystem,
+            envProvider,
+            privilegeChecker,
+            _logger);
+
+        var nvmlTelemetryService = new NvmlTelemetryService(nvmlClient);
+
+        var driverStudioVm = new DriverStudioViewModel(
+            purgeService,
+            stripperService,
+            cacheService,
+            shellLauncher,
+            bootModeProvider,
+            privilegeChecker,
+            localization,
+            _logger);
+
+        var safeTweaksVm = new SafeTweaksViewModel(
+            safeTweaksService,
+            localization,
+            _logger);
+
+        var experimentalLabVm = new ExperimentalLabViewModel(
+            nvmlTelemetryService,
+            localization,
+            _logger,
+            Dispatcher);
+
+        _mainViewModel = new MainViewModel(
+            diagnosticService,
+            driverStudioVm,
+            safeTweaksVm,
+            experimentalLabVm,
+            settingsService,
+            _logger,
+            localization,
+            Dispatcher);
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            _logger.LogError("App", $"Unhandled UI exception: {args.Exception.Message}");
+            args.Handled = true;
+        };
+
+        var mainWindow = new MainWindow(_mainViewModel);
+        MainWindow = mainWindow;
+        mainWindow.Show();
+
+        _ = _mainViewModel.RefreshDiagnosticsCommand.ExecuteAsync(null);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _mainViewModel?.Dispose();
+        _nvApiDrsClient?.Dispose();
+        base.OnExit(e);
+    }
+}

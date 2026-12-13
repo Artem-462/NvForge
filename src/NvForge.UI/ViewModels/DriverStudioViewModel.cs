@@ -1,0 +1,1098 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Microsoft.Win32;
+using NvForge.Core.Abstractions;
+using NvForge.Core.Localization;
+using NvForge.Core.Logging;
+using NvForge.Core.Models;
+using NvForge.Core.Services;
+
+namespace NvForge.UI.ViewModels;
+
+public enum DriverStudioTab
+{
+    NvPurge = 0,
+    CleanInstaller = 1,
+    CacheCleaner = 2
+}
+
+/// <summary>
+/// Presentation model for Driver Studio: NvPurge uninstaller, clean driver installer builder, and cache cleaner.
+/// </summary>
+public sealed partial class DriverStudioViewModel : ObservableObject
+{
+    private readonly NvPurgeService _purgeService;
+    private readonly DriverStripperService _stripperService;
+    private readonly CacheCleanerService _cacheService;
+    private readonly IShellLauncher _shellLauncher;
+    private readonly IBootModeProvider _bootModeProvider;
+    private readonly IPrivilegeChecker _privilegeChecker;
+    private readonly ILocalizationService _localization;
+    private readonly IDiagnosticLogger _logger;
+
+    private NvPurgePlan? _lastPurgePlan;
+    private DriverInstallerInspectionResult? _lastInspection;
+    private bool _hasInitializedReadOnly;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNvPurgeTab))]
+    [NotifyPropertyChangedFor(nameof(IsCleanInstallerTab))]
+    [NotifyPropertyChangedFor(nameof(IsCacheCleanerTab))]
+    private DriverStudioTab _activeTab = DriverStudioTab.NvPurge;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLiveMode))]
+    [NotifyPropertyChangedFor(nameof(ShowNormalBootOverrideGate))]
+    [NotifyPropertyChangedFor(nameof(ExecutePurgeButtonText))]
+    [NotifyPropertyChangedFor(nameof(BuildCleanInstallerButtonText))]
+    [NotifyPropertyChangedFor(nameof(CleanCachesButtonText))]
+    private bool _isDryRunMode = true;
+
+    // --- Tab A: NvPurge State ---
+    [ObservableProperty]
+    private bool _isPurgeBusy;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BootModeBadgeText))]
+    [NotifyPropertyChangedFor(nameof(IsSafeModeActive))]
+    [NotifyPropertyChangedFor(nameof(IsNormalBootMode))]
+    [NotifyPropertyChangedFor(nameof(ShowNormalBootOverrideGate))]
+    private WindowsBootMode _currentBootMode = WindowsBootMode.Normal;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AdminStatusText))]
+    [NotifyPropertyChangedFor(nameof(IsNonAdmin))]
+    private bool _isAdministrator;
+
+    [ObservableProperty]
+    private bool _unlockNormalModeOverride;
+
+    [ObservableProperty]
+    private bool _stepCreateRestorePoint = true;
+
+    [ObservableProperty]
+    private bool _stepExportRegistrySnapshot = true;
+
+    [ObservableProperty]
+    private bool _stepPauseWindowsUpdate = true;
+
+    [ObservableProperty]
+    private bool _stepRemoveServices = true;
+
+    [ObservableProperty]
+    private bool _stepRemoveScheduledTasks = true;
+
+    [ObservableProperty]
+    private bool _stepRemoveDriverPackages = true;
+
+    [ObservableProperty]
+    private bool _stepRemoveDirectories = true;
+
+    [ObservableProperty]
+    private bool _stepRemoveRegistryKeys = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WuPolicyStatusText))]
+    private bool _isWuDriverPolicyPaused;
+
+    [ObservableProperty]
+    private string _purgeStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasPurgeStatusMessage;
+
+    [ObservableProperty]
+    private bool _isPurgeStatusError;
+
+    [ObservableProperty]
+    private bool _showRebootRecommendation;
+
+    [ObservableProperty]
+    private string _purgeStepProgressText = string.Empty;
+
+    // --- Tab B: Clean Driver Installer State ---
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasInstallerSelected))]
+    private string _selectedInstallerPath = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSevenZipMissing))]
+    [NotifyPropertyChangedFor(nameof(SevenZipStatusText))]
+    private string _sevenZipPath = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSevenZipMissing))]
+    [NotifyPropertyChangedFor(nameof(SevenZipStatusText))]
+    private bool _isSevenZipDetected;
+
+    [ObservableProperty]
+    private bool _isStripperBusy;
+
+    [ObservableProperty]
+    private bool _hasInspectedInstaller;
+
+    [ObservableProperty]
+    private bool _useCleanInstallFlag = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSanitizedCfgPreview))]
+    private string _sanitizedSetupCfgPreview = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasBuiltOutput))]
+    private string _builtOutputDirectory = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanLaunchSetupExe))]
+    private string _builtSetupExePath = string.Empty;
+
+    [ObservableProperty]
+    private bool _lastBuildWasLive;
+
+    [ObservableProperty]
+    private string _stripperStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasStripperStatusMessage;
+
+    [ObservableProperty]
+    private bool _isStripperStatusError;
+
+    // --- Tab C: Cache Cleaner State ---
+    [ObservableProperty]
+    private bool _isCacheBusy;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TotalCacheFileCountDisplay))]
+    private int _totalCacheFileCount;
+
+    [ObservableProperty]
+    private string _totalCacheSizeDisplay = "0 B";
+
+    [ObservableProperty]
+    private string _cacheStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasCacheStatusMessage;
+
+    public DriverStudioViewModel(
+        NvPurgeService purgeService,
+        DriverStripperService stripperService,
+        CacheCleanerService cacheService,
+        IShellLauncher shellLauncher,
+        IBootModeProvider bootModeProvider,
+        IPrivilegeChecker privilegeChecker,
+        ILocalizationService localization,
+        IDiagnosticLogger logger)
+    {
+        _purgeService = purgeService ?? throw new ArgumentNullException(nameof(purgeService));
+        _stripperService = stripperService ?? throw new ArgumentNullException(nameof(stripperService));
+        _cacheService = cacheService ?? throw new ArgumentNullException(nameof(cacheService));
+        _shellLauncher = shellLauncher ?? throw new ArgumentNullException(nameof(shellLauncher));
+        _bootModeProvider = bootModeProvider ?? throw new ArgumentNullException(nameof(bootModeProvider));
+        _privilegeChecker = privilegeChecker ?? throw new ArgumentNullException(nameof(privilegeChecker));
+        _localization = localization ?? throw new ArgumentNullException(nameof(localization));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+
+        CurrentBootMode = _bootModeProvider.GetBootMode();
+        IsAdministrator = _privilegeChecker.IsAdministrator();
+        RefreshSevenZipDetection();
+        RefreshWuPolicyStatus();
+    }
+
+    public ObservableCollection<SelectablePurgeDriverPackage> PurgeDriverPackages { get; } = [];
+    public ObservableCollection<SelectablePurgeService> PurgeServices { get; } = [];
+    public ObservableCollection<SelectablePurgeTask> PurgeScheduledTasks { get; } = [];
+    public ObservableCollection<SelectablePurgeDirectory> PurgeDirectories { get; } = [];
+    public ObservableCollection<SelectablePurgeRegistryRoot> PurgeRegistryRoots { get; } = [];
+
+    public ObservableCollection<SelectableStripperComponent> MandatoryComponents { get; } = [];
+    public ObservableCollection<SelectableStripperComponent> OptionalComponents { get; } = [];
+    public ObservableCollection<SelectableStripperComponent> AutoStrippedComponents { get; } = [];
+
+    public ObservableCollection<SelectableCacheTarget> CacheTargets { get; } = [];
+
+    public bool IsNvPurgeTab => ActiveTab == DriverStudioTab.NvPurge;
+    public bool IsCleanInstallerTab => ActiveTab == DriverStudioTab.CleanInstaller;
+    public bool IsCacheCleanerTab => ActiveTab == DriverStudioTab.CacheCleaner;
+
+    public bool IsLiveMode => !IsDryRunMode;
+    public bool IsSafeModeActive => CurrentBootMode != WindowsBootMode.Normal;
+    public bool IsNormalBootMode => CurrentBootMode == WindowsBootMode.Normal;
+    public bool ShowNormalBootOverrideGate => IsNormalBootMode && IsLiveMode;
+    public bool IsNonAdmin => !IsAdministrator;
+    public bool IsSevenZipMissing => !IsSevenZipDetected;
+    public bool HasInstallerSelected => !string.IsNullOrWhiteSpace(SelectedInstallerPath);
+    public bool HasSanitizedCfgPreview => !string.IsNullOrWhiteSpace(SanitizedSetupCfgPreview);
+    public bool HasBuiltOutput => !string.IsNullOrWhiteSpace(BuiltOutputDirectory);
+    public bool CanLaunchSetupExe => LastBuildWasLive && !string.IsNullOrWhiteSpace(BuiltSetupExePath);
+
+    public bool HasPurgeDrivers => PurgeDriverPackages.Count > 0;
+    public bool HasPurgeServices => PurgeServices.Count > 0;
+    public bool HasPurgeTasks => PurgeScheduledTasks.Count > 0;
+    public bool HasPurgeDirectories => PurgeDirectories.Count > 0;
+    public bool HasPurgeRegistry => PurgeRegistryRoots.Count > 0;
+    public bool HasPurgePlan => _lastPurgePlan is not null;
+
+    public string BootModeBadgeText => CurrentBootMode switch
+    {
+        WindowsBootMode.SafeMode => _localization.GetString("NvPurge_BootSafe"),
+        WindowsBootMode.SafeModeWithNetwork => _localization.GetString("NvPurge_BootSafeNetwork"),
+        _ => _localization.GetString("NvPurge_BootNormal")
+    };
+
+    public string AdminStatusText => IsAdministrator
+        ? _localization.GetString("NvPurge_AdminYes")
+        : _localization.GetString("NvPurge_AdminNo");
+
+    public string WuPolicyStatusText => IsWuDriverPolicyPaused
+        ? _localization.GetString("NvPurge_WuPaused")
+        : _localization.GetString("NvPurge_WuDefault");
+
+    public string ExecutePurgeButtonText => IsDryRunMode
+        ? _localization.GetString("NvPurge_ExecuteDryRunButton")
+        : _localization.GetString("NvPurge_ExecuteLiveButton");
+
+    public string BuildCleanInstallerButtonText => IsDryRunMode
+        ? _localization.GetString("Stripper_BuildDryRunButton")
+        : _localization.GetString("Stripper_BuildLiveButton");
+
+    public string CleanCachesButtonText => IsDryRunMode
+        ? _localization.GetString("Cache_CleanDryRunButton")
+        : _localization.GetString("Cache_CleanLiveButton");
+
+    public string SevenZipStatusText => IsSevenZipDetected
+        ? _localization.Format("Stripper_SevenZipFound", SevenZipPath)
+        : _localization.GetString("Stripper_SevenZipMissing");
+
+    public string TotalCacheFileCountDisplay =>
+        _localization.Format("Cache_TotalFilesFormat", TotalCacheFileCount);
+
+    [RelayCommand]
+    private void SelectTab(DriverStudioTab tab)
+    {
+        ActiveTab = tab;
+    }
+
+    [RelayCommand]
+    private async Task InitializeReadOnlyIfNeededAsync()
+    {
+        if (_hasInitializedReadOnly)
+        {
+            return;
+        }
+
+        _hasInitializedReadOnly = true;
+        RefreshSevenZipDetection();
+        await ScanPurgePlanAsync();
+        await ScanCachesAsync();
+    }
+
+    [RelayCommand]
+    private async Task ScanPurgePlanAsync()
+    {
+        if (IsPurgeBusy)
+        {
+            return;
+        }
+
+        IsPurgeBusy = true;
+        HasPurgeStatusMessage = false;
+        ShowRebootRecommendation = false;
+
+        try
+        {
+            NvPurgePlan plan = await _purgeService.ScanPurgePlanAsync();
+            _lastPurgePlan = plan;
+
+            CurrentBootMode = plan.BootMode;
+            IsAdministrator = plan.IsAdministrator;
+            IsWuDriverPolicyPaused = plan.WindowsUpdatePolicy.IsPaused;
+
+            PurgeDriverPackages.Clear();
+            foreach (PurgeDriverPackageItem item in plan.DriverPackages)
+            {
+                PurgeDriverPackages.Add(new SelectablePurgeDriverPackage(item));
+            }
+
+            PurgeServices.Clear();
+            foreach (PurgeServiceItem item in plan.Services)
+            {
+                PurgeServices.Add(new SelectablePurgeService(item, _localization));
+            }
+
+            PurgeScheduledTasks.Clear();
+            foreach (PurgeScheduledTaskItem item in plan.ScheduledTasks)
+            {
+                PurgeScheduledTasks.Add(new SelectablePurgeTask(item));
+            }
+
+            PurgeDirectories.Clear();
+            foreach (PurgeDirectoryItem item in plan.Directories)
+            {
+                PurgeDirectories.Add(new SelectablePurgeDirectory(item));
+            }
+
+            PurgeRegistryRoots.Clear();
+            foreach (PurgeRegistryRootItem item in plan.RegistryRoots)
+            {
+                PurgeRegistryRoots.Add(new SelectablePurgeRegistryRoot(item));
+            }
+
+            NotifyPurgeCollectionFlags();
+            PurgeStatusMessage = _localization.Format(
+                "NvPurge_ScanSummary",
+                plan.DriverPackages.Count,
+                plan.Services.Count,
+                plan.ScheduledTasks.Count,
+                plan.Directories.Count,
+                plan.RegistryRoots.Count);
+            HasPurgeStatusMessage = true;
+            IsPurgeStatusError = false;
+        }
+        catch (Exception ex)
+        {
+            PurgeStatusMessage = ex.Message;
+            HasPurgeStatusMessage = true;
+            IsPurgeStatusError = true;
+            _logger.LogError("NvPurge", $"[ERROR] Scan failed: {ex.Message}");
+        }
+        finally
+        {
+            IsPurgeBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExecutePurgeAsync()
+    {
+        if (IsPurgeBusy)
+        {
+            return;
+        }
+
+        if (_lastPurgePlan is null)
+        {
+            await ScanPurgePlanAsync();
+        }
+
+        if (_lastPurgePlan is null)
+        {
+            return;
+        }
+
+        IsPurgeBusy = true;
+        ShowRebootRecommendation = false;
+        PurgeStepProgressText = string.Empty;
+
+        try
+        {
+            var effectivePlan = new NvPurgePlan(
+                _lastPurgePlan.ScannedAtUtc,
+                _lastPurgePlan.BootMode,
+                _lastPurgePlan.IsAdministrator,
+                _lastPurgePlan.WindowsUpdatePolicy,
+                PurgeDriverPackages.Select(x => x.Model with { IsSelected = x.IsSelected }).ToList(),
+                PurgeServices.Select(x => x.Model with { IsSelected = x.IsSelected }).ToList(),
+                PurgeScheduledTasks.Select(x => x.Model with { IsSelected = x.IsSelected }).ToList(),
+                PurgeDirectories.Select(x => x.Model with { IsSelected = x.IsSelected }).ToList(),
+                PurgeRegistryRoots.Select(x => x.Model with { IsSelected = x.IsSelected }).ToList());
+
+            var options = new NvPurgeExecutionOptions
+            {
+                IsDryRun = IsDryRunMode,
+                UnlockNormalModeOverride = UnlockNormalModeOverride,
+                CreateRestorePoint = StepCreateRestorePoint,
+                ExportRegistrySnapshot = StepExportRegistrySnapshot,
+                PauseWindowsUpdateDrivers = StepPauseWindowsUpdate,
+                RemoveServices = StepRemoveServices,
+                RemoveScheduledTasks = StepRemoveScheduledTasks,
+                RemoveDriverPackages = StepRemoveDriverPackages,
+                RemoveDirectories = StepRemoveDirectories,
+                RemoveRegistryKeys = StepRemoveRegistryKeys
+            };
+
+            var progress = new Progress<PurgeStepProgress>(step =>
+            {
+                PurgeStepProgressText = $"[{step.StepNumber}/{step.TotalSteps}] {step.StepName}: {step.Detail}";
+            });
+
+            NvPurgeExecutionResult result = await _purgeService.ExecutePurgeAsync(effectivePlan, options, progress);
+            RefreshWuPolicyStatus();
+
+            if (result.Blocked)
+            {
+                PurgeStatusMessage = result.BlockReason switch
+                {
+                    PurgeBlockReason.NormalBootModeBlocked => _localization.GetString("NvPurge_BlockedNormalBoot"),
+                    PurgeBlockReason.AdministratorRequired => _localization.GetString("NvPurge_BlockedAdmin"),
+                    _ => result.BlockMessage
+                };
+                HasPurgeStatusMessage = true;
+                IsPurgeStatusError = true;
+                return;
+            }
+
+            if (result.WasDryRun)
+            {
+                PurgeStatusMessage = _localization.GetString("NvPurge_DryRunComplete");
+                HasPurgeStatusMessage = true;
+                IsPurgeStatusError = false;
+            }
+            else
+            {
+                PurgeStatusMessage = _localization.Format(
+                    "NvPurge_LiveComplete",
+                    result.DriverPackagesRemoved,
+                    result.ServicesDeleted,
+                    result.FilesDeleted,
+                    result.FilesSkipped,
+                    result.RegistryKeysDeleted);
+                HasPurgeStatusMessage = true;
+                IsPurgeStatusError = result.ErrorsCount > 0;
+                ShowRebootRecommendation = result.RebootRecommended;
+            }
+        }
+        catch (Exception ex)
+        {
+            PurgeStatusMessage = ex.Message;
+            HasPurgeStatusMessage = true;
+            IsPurgeStatusError = true;
+            _logger.LogError("NvPurge", $"[ERROR] Execution failed: {ex.Message}");
+        }
+        finally
+        {
+            IsPurgeBusy = false;
+            PurgeStepProgressText = string.Empty;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RestoreWindowsUpdatePolicyAsync()
+    {
+        bool ok = await _purgeService.RestoreWindowsUpdateDriverPolicyAsync(IsDryRunMode);
+        RefreshWuPolicyStatus();
+
+        PurgeStatusMessage = ok
+            ? (IsDryRunMode
+                ? _localization.GetString("NvPurge_WuRestoreDryRun")
+                : _localization.GetString("NvPurge_WuRestoreSuccess"))
+            : _localization.GetString("NvPurge_BlockedAdmin");
+        HasPurgeStatusMessage = true;
+        IsPurgeStatusError = !ok;
+    }
+
+    [RelayCommand]
+    private void OpenMsconfig()
+    {
+        bool launched = _shellLauncher.LaunchProcess("msconfig.exe", Array.Empty<string>());
+        if (launched)
+        {
+            _logger.LogInfo("NvPurge", "Opened System Configuration (msconfig.exe) for Safe Boot setup.");
+        }
+        else
+        {
+            _logger.LogWarning("NvPurge", "Unable to launch msconfig.exe.");
+        }
+    }
+
+    [RelayCommand]
+    private async Task EnableSafeModeBootAsync()
+    {
+        bool ok = await _purgeService.ConfigureSafeModeBootAsync(enableSafeMode: true, IsDryRunMode);
+        PurgeStatusMessage = ok
+            ? (IsDryRunMode
+                ? _localization.GetString("NvPurge_SafeBootDryRun")
+                : _localization.GetString("NvPurge_SafeBootEnabled"))
+            : _localization.GetString("NvPurge_BlockedAdmin");
+        HasPurgeStatusMessage = true;
+        IsPurgeStatusError = !ok;
+    }
+
+    [RelayCommand]
+    private async Task DisableSafeModeBootAsync()
+    {
+        bool ok = await _purgeService.ConfigureSafeModeBootAsync(enableSafeMode: false, IsDryRunMode);
+        PurgeStatusMessage = ok
+            ? (IsDryRunMode
+                ? _localization.GetString("NvPurge_SafeBootDryRun")
+                : _localization.GetString("NvPurge_SafeBootDisabled"))
+            : _localization.GetString("NvPurge_BlockedAdmin");
+        HasPurgeStatusMessage = true;
+        IsPurgeStatusError = !ok;
+    }
+
+    [RelayCommand]
+    private async Task BrowseInstallerAsync()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Filter = "NVIDIA Driver Installer (*.exe)|*.exe|All files (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            SelectedInstallerPath = dialog.FileName;
+            await InspectInstallerAsync();
+        }
+    }
+
+    [RelayCommand]
+    private void BrowseSevenZip()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Filter = "7-Zip CLI (7z.exe;7za.exe)|7z.exe;7za.exe|Executable (*.exe)|*.exe",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            SevenZipPath = dialog.FileName;
+            IsSevenZipDetected = true;
+            _logger.LogInfo("DriverStripper", $"Selected 7-Zip executable: '{SevenZipPath}'.");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenSevenZipWebsite()
+    {
+        _shellLauncher.OpenUrl("https://www.7-zip.org/");
+    }
+
+    [RelayCommand]
+    private async Task InspectInstallerAsync()
+    {
+        if (IsStripperBusy)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(SelectedInstallerPath))
+        {
+            return;
+        }
+
+        if (!IsSevenZipDetected || string.IsNullOrWhiteSpace(SevenZipPath))
+        {
+            RefreshSevenZipDetection();
+        }
+
+        IsStripperBusy = true;
+        HasStripperStatusMessage = false;
+        BuiltOutputDirectory = string.Empty;
+        BuiltSetupExePath = string.Empty;
+        LastBuildWasLive = false;
+
+        try
+        {
+            DriverInstallerInspectionResult result =
+                await _stripperService.InspectInstallerAsync(SelectedInstallerPath, SevenZipPath);
+
+            _lastInspection = result;
+            MandatoryComponents.Clear();
+            OptionalComponents.Clear();
+            AutoStrippedComponents.Clear();
+
+            if (!result.Succeeded)
+            {
+                HasInspectedInstaller = false;
+                SanitizedSetupCfgPreview = string.Empty;
+                StripperStatusMessage = result.ErrorMessage;
+                HasStripperStatusMessage = true;
+                IsStripperStatusError = true;
+                return;
+            }
+
+            foreach (DriverStripperComponent comp in result.Components)
+            {
+                var wrapper = new SelectableStripperComponent(comp, OnOptionalComponentSelectionChanged);
+                switch (comp.Category)
+                {
+                    case StripperComponentCategory.Mandatory:
+                        MandatoryComponents.Add(wrapper);
+                        break;
+                    case StripperComponentCategory.Optional:
+                        OptionalComponents.Add(wrapper);
+                        break;
+                    case StripperComponentCategory.AutoStripped:
+                        AutoStrippedComponents.Add(wrapper);
+                        break;
+                }
+            }
+
+            HasInspectedInstaller = true;
+            UpdateSanitizedSetupCfgPreview();
+
+            StripperStatusMessage = _localization.Format(
+                "Stripper_InspectionSuccess",
+                MandatoryComponents.Count,
+                OptionalComponents.Count,
+                AutoStrippedComponents.Count);
+            HasStripperStatusMessage = true;
+            IsStripperStatusError = false;
+        }
+        catch (Exception ex)
+        {
+            StripperStatusMessage = ex.Message;
+            HasStripperStatusMessage = true;
+            IsStripperStatusError = true;
+            _logger.LogError("DriverStripper", $"[ERROR] Installer inspection failed: {ex.Message}");
+        }
+        finally
+        {
+            IsStripperBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task BuildCleanInstallerAsync()
+    {
+        if (IsStripperBusy || _lastInspection is null || !_lastInspection.Succeeded)
+        {
+            return;
+        }
+
+        IsStripperBusy = true;
+        HasStripperStatusMessage = false;
+
+        try
+        {
+            List<DriverStripperComponent> allComponents = MandatoryComponents
+                .Concat(OptionalComponents)
+                .Concat(AutoStrippedComponents)
+                .Select(x =>
+                {
+                    x.Model.IsSelected = x.IsSelected;
+                    return x.Model;
+                })
+                .ToList();
+
+            var request = new DriverStripperBuildRequest
+            {
+                InstallerExePath = _lastInspection.InstallerExePath,
+                SevenZipPath = SevenZipPath,
+                Components = allComponents,
+                RootFiles = _lastInspection.RootFiles,
+                RawSetupCfgXml = _lastInspection.RawSetupCfgXml,
+                IsDryRun = IsDryRunMode
+            };
+
+            DriverStripperBuildResult buildResult = await _stripperService.BuildCleanInstallerAsync(request);
+            if (!buildResult.Succeeded)
+            {
+                StripperStatusMessage = buildResult.ErrorMessage;
+                HasStripperStatusMessage = true;
+                IsStripperStatusError = true;
+                return;
+            }
+
+            BuiltOutputDirectory = buildResult.OutputDirectory;
+            BuiltSetupExePath = buildResult.SetupExePath;
+            LastBuildWasLive = !buildResult.WasDryRun;
+
+            if (!string.IsNullOrWhiteSpace(buildResult.SanitizedSetupCfgXml))
+            {
+                SanitizedSetupCfgPreview = buildResult.SanitizedSetupCfgXml;
+            }
+
+            StripperStatusMessage = buildResult.WasDryRun
+                ? _localization.Format("Stripper_BuildDryRunComplete", buildResult.OutputDirectory)
+                : _localization.Format("Stripper_BuildLiveComplete", buildResult.OutputDirectory);
+            HasStripperStatusMessage = true;
+            IsStripperStatusError = false;
+        }
+        catch (Exception ex)
+        {
+            StripperStatusMessage = ex.Message;
+            HasStripperStatusMessage = true;
+            IsStripperStatusError = true;
+            _logger.LogError("DriverStripper", $"[ERROR] Build failed: {ex.Message}");
+        }
+        finally
+        {
+            IsStripperBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void LaunchCleanSetup()
+    {
+        if (!CanLaunchSetupExe)
+        {
+            return;
+        }
+
+        string[] args = UseCleanInstallFlag ? ["-clean"] : Array.Empty<string>();
+        bool launched = _shellLauncher.LaunchProcess(
+            BuiltSetupExePath,
+            args,
+            workingDirectory: BuiltOutputDirectory,
+            runAsAdmin: true);
+
+        if (launched)
+        {
+            _logger.LogInfo("DriverStripper", $"Launched official NVIDIA setup.exe {(UseCleanInstallFlag ? "with -clean" : string.Empty)} from '{BuiltOutputDirectory}'.");
+        }
+        else
+        {
+            _logger.LogWarning("DriverStripper", "User cancelled or failed to launch setup.exe.");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenOutputFolder()
+    {
+        if (!string.IsNullOrWhiteSpace(BuiltOutputDirectory))
+        {
+            _shellLauncher.OpenFolder(BuiltOutputDirectory);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ScanCachesAsync()
+    {
+        if (IsCacheBusy)
+        {
+            return;
+        }
+
+        IsCacheBusy = true;
+        HasCacheStatusMessage = false;
+
+        try
+        {
+            IReadOnlyList<CacheTargetInfo> scanned = await _cacheService.ScanCachesAsync();
+            CacheTargets.Clear();
+            foreach (CacheTargetInfo item in scanned)
+            {
+                CacheTargets.Add(new SelectableCacheTarget(item, _localization));
+            }
+
+            TotalCacheFileCount = scanned.Sum(c => c.FileCount);
+            TotalCacheSizeDisplay = ByteSizeFormatter.FormatDetailed(scanned.Sum(c => c.TotalBytes));
+        }
+        catch (Exception ex)
+        {
+            CacheStatusMessage = ex.Message;
+            HasCacheStatusMessage = true;
+            _logger.LogError("CacheCleaner", $"[ERROR] Cache scan failed: {ex.Message}");
+        }
+        finally
+        {
+            IsCacheBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task CleanCachesAsync()
+    {
+        if (IsCacheBusy)
+        {
+            return;
+        }
+
+        if (CacheTargets.Count == 0)
+        {
+            await ScanCachesAsync();
+        }
+
+        IsCacheBusy = true;
+
+        try
+        {
+            List<CacheTargetInfo> models = CacheTargets.Select(c =>
+            {
+                c.Model.IsSelected = c.IsSelected;
+                return c.Model;
+            }).ToList();
+
+            CacheCleanupSummary summary = await _cacheService.CleanSelectedCachesAsync(models, IsDryRunMode);
+
+            if (summary.WasDryRun)
+            {
+                CacheStatusMessage = _localization.GetString("Cache_DryRunComplete");
+            }
+            else
+            {
+                CacheStatusMessage = _localization.Format(
+                    "Cache_LiveComplete",
+                    summary.TotalDeletedFiles,
+                    summary.TotalFreedFormatted,
+                    summary.TotalSkippedFiles,
+                    summary.AdminSkippedTargets);
+
+                IReadOnlyList<CacheTargetInfo> refreshed = await _cacheService.ScanCachesAsync();
+                Dictionary<CacheTargetKind, bool> selectionMap = CacheTargets.ToDictionary(c => c.Model.Kind, c => c.IsSelected);
+                CacheTargets.Clear();
+                foreach (CacheTargetInfo item in refreshed)
+                {
+                    if (selectionMap.TryGetValue(item.Kind, out bool wasSelected))
+                    {
+                        item.IsSelected = wasSelected;
+                    }
+
+                    CacheTargets.Add(new SelectableCacheTarget(item, _localization));
+                }
+
+                TotalCacheFileCount = refreshed.Sum(c => c.FileCount);
+                TotalCacheSizeDisplay = ByteSizeFormatter.FormatDetailed(refreshed.Sum(c => c.TotalBytes));
+            }
+
+            HasCacheStatusMessage = true;
+        }
+        catch (Exception ex)
+        {
+            CacheStatusMessage = ex.Message;
+            HasCacheStatusMessage = true;
+            _logger.LogError("CacheCleaner", $"[ERROR] Cache cleanup failed: {ex.Message}");
+        }
+        finally
+        {
+            IsCacheBusy = false;
+        }
+    }
+
+    public void RefreshLocalizedTexts()
+    {
+        OnPropertyChanged(nameof(BootModeBadgeText));
+        OnPropertyChanged(nameof(AdminStatusText));
+        OnPropertyChanged(nameof(WuPolicyStatusText));
+        OnPropertyChanged(nameof(ExecutePurgeButtonText));
+        OnPropertyChanged(nameof(BuildCleanInstallerButtonText));
+        OnPropertyChanged(nameof(CleanCachesButtonText));
+        OnPropertyChanged(nameof(SevenZipStatusText));
+        OnPropertyChanged(nameof(TotalCacheFileCountDisplay));
+
+        foreach (SelectablePurgeService service in PurgeServices)
+        {
+            service.RefreshLocalizedTexts();
+        }
+
+        foreach (SelectableCacheTarget target in CacheTargets)
+        {
+            target.RefreshLocalizedName();
+        }
+    }
+
+    private void RefreshSevenZipDetection()
+    {
+        string? detected = _stripperService.DetectSevenZipPath();
+        if (!string.IsNullOrWhiteSpace(detected))
+        {
+            SevenZipPath = detected;
+            IsSevenZipDetected = true;
+        }
+        else
+        {
+            SevenZipPath = string.Empty;
+            IsSevenZipDetected = false;
+        }
+    }
+
+    private void RefreshWuPolicyStatus()
+    {
+        WindowsUpdateDriverPolicyStatus status = _purgeService.GetWindowsUpdateDriverPolicyStatus();
+        IsWuDriverPolicyPaused = status.IsPaused;
+    }
+
+    private void OnOptionalComponentSelectionChanged()
+    {
+        UpdateSanitizedSetupCfgPreview();
+    }
+
+    private void UpdateSanitizedSetupCfgPreview()
+    {
+        if (_lastInspection is null || string.IsNullOrWhiteSpace(_lastInspection.RawSetupCfgXml))
+        {
+            SanitizedSetupCfgPreview = string.Empty;
+            return;
+        }
+
+        var kept = new HashSet<string>(DriverStripperService.MandatoryDirectories, StringComparer.OrdinalIgnoreCase);
+        foreach (SelectableStripperComponent opt in OptionalComponents.Where(o => o.IsSelected))
+        {
+            kept.Add(opt.Name);
+        }
+
+        SetupCfgSanitizationResult sanitized = DriverStripperService.SanitizeSetupCfgXml(_lastInspection.RawSetupCfgXml, kept);
+        SanitizedSetupCfgPreview = sanitized.SanitizedXml;
+    }
+
+    private void NotifyPurgeCollectionFlags()
+    {
+        OnPropertyChanged(nameof(HasPurgeDrivers));
+        OnPropertyChanged(nameof(HasPurgeServices));
+        OnPropertyChanged(nameof(HasPurgeTasks));
+        OnPropertyChanged(nameof(HasPurgeDirectories));
+        OnPropertyChanged(nameof(HasPurgeRegistry));
+        OnPropertyChanged(nameof(HasPurgePlan));
+    }
+}
+
+public sealed partial class SelectablePurgeDriverPackage : ObservableObject
+{
+    public SelectablePurgeDriverPackage(PurgeDriverPackageItem model)
+    {
+        Model = model;
+        _isSelected = model.IsSelected;
+    }
+
+    public PurgeDriverPackageItem Model { get; }
+    public string InfName => Model.InfName;
+    public string DeviceName => Model.DeviceName;
+    public string DeviceClass => Model.DeviceClass;
+    public string DriverVersion => Model.DriverVersion;
+    public string Manufacturer => Model.Manufacturer;
+
+    [ObservableProperty]
+    private bool _isSelected;
+}
+
+public sealed partial class SelectablePurgeService : ObservableObject
+{
+    private readonly ILocalizationService _localization;
+
+    public SelectablePurgeService(PurgeServiceItem model, ILocalizationService localization)
+    {
+        Model = model;
+        _localization = localization;
+        _isSelected = model.IsSelected;
+    }
+
+    public PurgeServiceItem Model { get; }
+    public string ServiceName => Model.ServiceName;
+    public string DisplayName => Model.DisplayName;
+    public string State => Model.State;
+
+    public string StateDisplay => Model.State.Trim().ToUpperInvariant() switch
+    {
+        "RUNNING" => _localization.GetString("ServiceState_Running"),
+        "STOPPED" => _localization.GetString("ServiceState_Stopped"),
+        "START PENDING" => _localization.GetString("ServiceState_StartPending"),
+        "STOP PENDING" => _localization.GetString("ServiceState_StopPending"),
+        "PAUSED" => _localization.GetString("ServiceState_Paused"),
+        "UNKNOWN" => _localization.GetString("Status_Unknown"),
+        _ => Model.State
+    };
+
+    [ObservableProperty]
+    private bool _isSelected;
+
+    public void RefreshLocalizedTexts()
+    {
+        OnPropertyChanged(nameof(StateDisplay));
+    }
+}
+
+public sealed partial class SelectablePurgeTask : ObservableObject
+{
+    public SelectablePurgeTask(PurgeScheduledTaskItem model)
+    {
+        Model = model;
+        _isSelected = model.IsSelected;
+    }
+
+    public PurgeScheduledTaskItem Model { get; }
+    public string TaskPath => Model.TaskPath;
+    public string TaskName => Model.TaskName;
+    public string State => Model.State;
+
+    [ObservableProperty]
+    private bool _isSelected;
+}
+
+public sealed partial class SelectablePurgeDirectory : ObservableObject
+{
+    public SelectablePurgeDirectory(PurgeDirectoryItem model)
+    {
+        Model = model;
+        _isSelected = model.IsSelected;
+    }
+
+    public PurgeDirectoryItem Model { get; }
+    public string DirectoryPath => Model.DirectoryPath;
+    public int FileCount => Model.FileCount;
+    public string SizeFormatted => Model.SizeFormatted;
+    public bool RequiresAdmin => Model.RequiresAdmin;
+
+    [ObservableProperty]
+    private bool _isSelected;
+}
+
+public sealed partial class SelectablePurgeRegistryRoot : ObservableObject
+{
+    public SelectablePurgeRegistryRoot(PurgeRegistryRootItem model)
+    {
+        Model = model;
+        _isSelected = model.IsSelected;
+    }
+
+    public PurgeRegistryRootItem Model { get; }
+    public string DisplayPath => Model.DisplayPath;
+    public bool RequiresAdmin => Model.RequiresAdmin;
+
+    [ObservableProperty]
+    private bool _isSelected;
+}
+
+public sealed partial class SelectableStripperComponent : ObservableObject
+{
+    private readonly Action? _onChanged;
+
+    public SelectableStripperComponent(DriverStripperComponent model, Action? onChanged = null)
+    {
+        Model = model;
+        _onChanged = onChanged;
+        _isSelected = model.IsSelected;
+    }
+
+    public DriverStripperComponent Model { get; }
+    public string Name => Model.Name;
+    public bool IsMandatory => Model.IsMandatory;
+    public bool CanToggle => Model.CanToggle;
+    public bool IsDirectory => Model.IsDirectory;
+
+    [ObservableProperty]
+    private bool _isSelected;
+
+    partial void OnIsSelectedChanged(bool value)
+    {
+        Model.IsSelected = value;
+        _onChanged?.Invoke();
+    }
+}
+
+public sealed partial class SelectableCacheTarget : ObservableObject
+{
+    private readonly ILocalizationService _localization;
+
+    public SelectableCacheTarget(CacheTargetInfo model, ILocalizationService localization)
+    {
+        Model = model;
+        _localization = localization;
+        _isSelected = model.IsSelected;
+    }
+
+    public CacheTargetInfo Model { get; }
+    public string DisplayName => _localization.GetString(Model.NameKey);
+    public string Path => Model.Path;
+    public bool RequiresAdmin => Model.RequiresAdmin;
+    public bool Exists => Model.Exists;
+    public int FileCount => Model.FileCount;
+    public string FileCountDisplay => _localization.Format("Cache_FilesCountFormat", Model.FileCount);
+    public string SizeFormatted => Model.SizeFormatted;
+
+    [ObservableProperty]
+    private bool _isSelected;
+
+    public void RefreshLocalizedName()
+    {
+        OnPropertyChanged(nameof(DisplayName));
+        OnPropertyChanged(nameof(FileCountDisplay));
+    }
+}

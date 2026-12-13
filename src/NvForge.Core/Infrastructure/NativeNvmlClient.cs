@@ -1,0 +1,297 @@
+using System.Runtime.InteropServices;
+using NvForge.Core.Abstractions;
+
+namespace NvForge.Core.Infrastructure;
+
+/// <summary>
+/// Strictly read-only dynamic P/Invoke wrapper over nvml.dll for GPU telemetry, PCIe link health, and throttle reasons.
+/// </summary>
+public sealed class NativeNvmlClient : INvmlClient
+{
+    private const int NvmlSuccess = 0;
+    private const uint NvmlTemperatureGpu = 0;
+    private const uint NvmlClockGraphics = 0;
+    private const uint NvmlClockMem = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NvmlUtilization
+    {
+        public uint Gpu;
+        public uint Memory;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlInitV2Delegate();
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlShutdownDelegate();
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceGetHandleByIndexV2Delegate(uint index, out nint device);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceGetUIntMetricDelegate(nint device, out uint value);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceGetTemperatureDelegate(nint device, uint sensorType, out uint temp);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceGetClockInfoDelegate(nint device, uint clockType, out uint clockMHz);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceGetUtilizationRatesDelegate(nint device, out NvmlUtilization utilization);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceGetCurrentClocksThrottleReasonsDelegate(nint device, out ulong reasons);
+
+    private readonly object _sync = new();
+    private nint _libraryHandle;
+    private string _loadedPath = string.Empty;
+    private bool _initialized;
+    private bool _disposed;
+
+    private NvmlInitV2Delegate? _init;
+    private NvmlShutdownDelegate? _shutdown;
+    private NvmlDeviceGetHandleByIndexV2Delegate? _getHandleByIndex;
+    private NvmlDeviceGetTemperatureDelegate? _getTemperature;
+    private NvmlDeviceGetClockInfoDelegate? _getClockInfo;
+    private NvmlDeviceGetUIntMetricDelegate? _getPowerUsage;
+    private NvmlDeviceGetUIntMetricDelegate? _getEnforcedPowerLimit;
+    private NvmlDeviceGetUIntMetricDelegate? _getFanSpeed;
+    private NvmlDeviceGetUIntMetricDelegate? _getCurrPcieGen;
+    private NvmlDeviceGetUIntMetricDelegate? _getCurrPcieWidth;
+    private NvmlDeviceGetUIntMetricDelegate? _getMaxPcieGen;
+    private NvmlDeviceGetUIntMetricDelegate? _getMaxPcieWidth;
+    private NvmlDeviceGetCurrentClocksThrottleReasonsDelegate? _getThrottleReasons;
+    private NvmlDeviceGetUtilizationRatesDelegate? _getUtilizationRates;
+
+    public NvmlAvailability ProbeAvailability()
+    {
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return new NvmlAvailability(false, string.Empty, "NVML client disposed.");
+            }
+
+            if (!EnsureInitialized(out string error))
+            {
+                return new NvmlAvailability(false, _loadedPath, error);
+            }
+
+            return new NvmlAvailability(true, _loadedPath, string.Empty);
+        }
+    }
+
+    public NvmlRawGpuSample ReadPrimaryGpuSample(uint deviceIndex = 0)
+    {
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return Failure("NVML client disposed.");
+            }
+
+            if (!EnsureInitialized(out string initError))
+            {
+                return Failure(initError);
+            }
+
+            try
+            {
+                int handleStatus = _getHandleByIndex!(deviceIndex, out nint device);
+                if (handleStatus != NvmlSuccess || device == nint.Zero)
+                {
+                    return Failure($"nvmlDeviceGetHandleByIndex_v2({deviceIndex}) returned {handleStatus}.");
+                }
+
+                uint? temp = _getTemperature is not null && _getTemperature(device, NvmlTemperatureGpu, out uint t) == NvmlSuccess
+                    ? t
+                    : null;
+
+                uint? gpuUtil = null;
+                uint? memUtil = null;
+                if (_getUtilizationRates is not null && _getUtilizationRates(device, out NvmlUtilization util) == NvmlSuccess)
+                {
+                    gpuUtil = util.Gpu;
+                    memUtil = util.Memory;
+                }
+
+                uint? gfxClock = _getClockInfo is not null && _getClockInfo(device, NvmlClockGraphics, out uint gc) == NvmlSuccess
+                    ? gc
+                    : null;
+
+                uint? memClock = _getClockInfo is not null && _getClockInfo(device, NvmlClockMem, out uint mc) == NvmlSuccess
+                    ? mc
+                    : null;
+
+                uint? powerMw = ReadOptionalUInt(_getPowerUsage, device);
+                uint? powerLimitMw = ReadOptionalUInt(_getEnforcedPowerLimit, device);
+                uint? fanPercent = ReadOptionalUInt(_getFanSpeed, device);
+                uint? currGen = ReadOptionalUInt(_getCurrPcieGen, device);
+                uint? currWidth = ReadOptionalUInt(_getCurrPcieWidth, device);
+                uint? maxGen = ReadOptionalUInt(_getMaxPcieGen, device);
+                uint? maxWidth = ReadOptionalUInt(_getMaxPcieWidth, device);
+
+                ulong? throttle = _getThrottleReasons is not null && _getThrottleReasons(device, out ulong mask) == NvmlSuccess
+                    ? mask
+                    : null;
+
+                return new NvmlRawGpuSample(
+                    Succeeded: true,
+                    ErrorMessage: string.Empty,
+                    TemperatureC: temp,
+                    GpuUtilizationPercent: gpuUtil,
+                    MemoryUtilizationPercent: memUtil,
+                    GraphicsClockMHz: gfxClock,
+                    MemoryClockMHz: memClock,
+                    PowerUsageMilliwatts: powerMw,
+                    PowerLimitMilliwatts: powerLimitMw,
+                    FanSpeedPercent: fanPercent,
+                    CurrentPcieGen: currGen,
+                    CurrentPcieWidth: currWidth,
+                    MaxPcieGen: maxGen,
+                    MaxPcieWidth: maxWidth,
+                    ThrottleReasonsBitmask: throttle);
+            }
+            catch (Exception ex)
+            {
+                return Failure(ex.Message);
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+
+            if (_initialized && _shutdown is not null)
+            {
+                try
+                {
+                    _shutdown();
+                }
+                catch
+                {
+                    // Ignore NVML shutdown errors on exit.
+                }
+
+                _initialized = false;
+            }
+
+            if (_libraryHandle != nint.Zero)
+            {
+                NativeLibrary.Free(_libraryHandle);
+                _libraryHandle = nint.Zero;
+            }
+        }
+    }
+
+    private bool EnsureInitialized(out string errorMessage)
+    {
+        if (_initialized)
+        {
+            errorMessage = string.Empty;
+            return true;
+        }
+
+        if (_libraryHandle == nint.Zero && !TryLoadNvmlLibrary(out _libraryHandle, out _loadedPath))
+        {
+            errorMessage = "nvml.dll was not found in System32 or NVIDIA NVSMI directories.";
+            return false;
+        }
+
+        _init = ResolveExport<NvmlInitV2Delegate>("nvmlInit_v2");
+        _shutdown = ResolveExport<NvmlShutdownDelegate>("nvmlShutdown");
+        _getHandleByIndex = ResolveExport<NvmlDeviceGetHandleByIndexV2Delegate>("nvmlDeviceGetHandleByIndex_v2");
+        _getTemperature = ResolveExport<NvmlDeviceGetTemperatureDelegate>("nvmlDeviceGetTemperature");
+        _getClockInfo = ResolveExport<NvmlDeviceGetClockInfoDelegate>("nvmlDeviceGetClockInfo");
+        _getPowerUsage = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetPowerUsage");
+        _getEnforcedPowerLimit = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetEnforcedPowerLimit");
+        _getFanSpeed = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetFanSpeed");
+        _getCurrPcieGen = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetCurrPcieLinkGeneration");
+        _getCurrPcieWidth = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetCurrPcieLinkWidth");
+        _getMaxPcieGen = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetMaxPcieLinkGeneration");
+        _getMaxPcieWidth = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetMaxPcieLinkWidth");
+        _getThrottleReasons = ResolveExport<NvmlDeviceGetCurrentClocksThrottleReasonsDelegate>("nvmlDeviceGetCurrentClocksThrottleReasons");
+        _getUtilizationRates = ResolveExport<NvmlDeviceGetUtilizationRatesDelegate>("nvmlDeviceGetUtilizationRates");
+
+        if (_init is null || _shutdown is null || _getHandleByIndex is null)
+        {
+            errorMessage = "Core NVML exports (nvmlInit_v2, nvmlShutdown, nvmlDeviceGetHandleByIndex_v2) could not be resolved.";
+            return false;
+        }
+
+        try
+        {
+            int status = _init();
+            if (status != NvmlSuccess)
+            {
+                errorMessage = $"nvmlInit_v2 returned status {status}.";
+                return false;
+            }
+
+            _initialized = true;
+            errorMessage = string.Empty;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
+    }
+
+    private static bool TryLoadNvmlLibrary(out nint handle, out string loadedPath)
+    {
+        string[] candidates =
+        [
+            Path.Combine(Environment.SystemDirectory, "nvml.dll"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NVIDIA Corporation", "NVSMI", "nvml.dll"),
+            "nvml.dll"
+        ];
+
+        foreach (string candidate in candidates)
+        {
+            if (NativeLibrary.TryLoad(candidate, out handle))
+            {
+                loadedPath = candidate;
+                return true;
+            }
+        }
+
+        handle = nint.Zero;
+        loadedPath = string.Empty;
+        return false;
+    }
+
+    private TDelegate? ResolveExport<TDelegate>(string exportName) where TDelegate : Delegate
+    {
+        if (!NativeLibrary.TryGetExport(_libraryHandle, exportName, out nint ptr) || ptr == nint.Zero)
+        {
+            return null;
+        }
+
+        return Marshal.GetDelegateForFunctionPointer<TDelegate>(ptr);
+    }
+
+    private static uint? ReadOptionalUInt(NvmlDeviceGetUIntMetricDelegate? fn, nint device)
+    {
+        if (fn is null)
+        {
+            return null;
+        }
+
+        return fn(device, out uint value) == NvmlSuccess ? value : null;
+    }
+
+    private static NvmlRawGpuSample Failure(string message) =>
+        new(false, message, null, null, null, null, null, null, null, null, null, null, null, null, null);
+}

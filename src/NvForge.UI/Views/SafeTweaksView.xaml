@@ -1,0 +1,563 @@
+<UserControl x:Class="NvForge.UI.Views.SafeTweaksView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:loc="clr-namespace:NvForge.UI.Localization">
+
+    <Grid DataContext="{Binding SafeTweaks}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,24,24">
+            <StackPanel>
+
+                <!-- Page Header & Primary Actions -->
+                <ui:Card Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <TextBlock Text="{loc:Loc Tweaks_Title}" FontSize="22" FontWeight="SemiBold" />
+                            <TextBlock Text="{loc:Loc Tweaks_Subtitle}"
+                                       FontSize="13"
+                                       Foreground="{DynamicResource NvTextMutedBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,3,0,10" />
+
+                            <!-- Compact Inline Telemetry Strip -->
+                            <WrapPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,14,4" VerticalAlignment="Center">
+                                    <Ellipse Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="{DynamicResource NvTextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsAdministrator}" Value="True">
+                                                        <Setter Property="Fill" Value="{DynamicResource NvStatusOkBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding AdminBadgeText}" FontSize="11.5" FontWeight="Medium" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,0,14,4" VerticalAlignment="Center">
+                                    <Ellipse Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="{DynamicResource NvTextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasBaselineSnapshot}" Value="True">
+                                                        <Setter Property="Fill" Value="{DynamicResource NvStatusOkBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding BaselineStatusText}" FontSize="11.5" FontWeight="Medium" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4" VerticalAlignment="Center">
+                                    <Ellipse Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="{DynamicResource NvStatusWarnBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsNvApiAvailable}" Value="True">
+                                                        <Setter Property="Fill" Value="{DynamicResource NvStatusInfoBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding NvApiStatusText}" FontSize="11.5" FontWeight="Medium" />
+                                </StackPanel>
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Top">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <ui:ProgressRing IsIndeterminate="True"
+                                                 Width="20"
+                                                 Height="20"
+                                                 Margin="0,0,10,0"
+                                                 Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+
+                                <ui:Button Command="{Binding RefreshStateCommand}"
+                                           IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                                           Appearance="Secondary"
+                                           Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="15" Margin="0,0,6,0" />
+                                        <TextBlock Text="{loc:Loc Dashboard_RefreshButton}" />
+                                    </StackPanel>
+                                </ui:Button>
+
+                                <ui:Button Command="{Binding RestoreBaselineCommand}"
+                                           IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                                           Appearance="Secondary"
+                                           Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="ArrowUndo24" FontSize="15" Margin="0,0,6,0" />
+                                        <TextBlock Text="{Binding RestoreBaselineButtonText}" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </ui:Button>
+
+                                <ui:Button Command="{Binding ApplyTweaksCommand}"
+                                           IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                                           Foreground="#FFFFFF">
+                                    <ui:Button.Style>
+                                        <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                            <Setter Property="Background" Value="#059669" />
+                                            <Setter Property="MouseOverBackground" Value="#047857" />
+                                            <Setter Property="PressedBackground" Value="#065F46" />
+                                            <Setter Property="BorderBrush" Value="#047857" />
+                                            <Setter Property="Foreground" Value="#FFFFFF" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsLiveMode}" Value="True">
+                                                    <Setter Property="Background" Value="#2F7D00" />
+                                                    <Setter Property="MouseOverBackground" Value="#276A00" />
+                                                    <Setter Property="PressedBackground" Value="#1F5600" />
+                                                    <Setter Property="BorderBrush" Value="#256500" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ui:Button.Style>
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="Play24" FontSize="15" Margin="0,0,6,0" Foreground="#FFFFFF" />
+                                        <TextBlock Text="{Binding ApplyButtonText}" Foreground="#FFFFFF" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </ui:Button>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </ui:Card>
+
+                <!-- Status Banner & Reboot Notice -->
+                <Border CornerRadius="6"
+                        Padding="12,10"
+                        Margin="0,0,0,14"
+                        Background="{DynamicResource NvCardInsetBrush}"
+                        BorderThickness="1"
+                        Visibility="{Binding HasStatusMessage, Converter={StaticResource BoolToVis}}">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="BorderBrush" Value="{DynamicResource NvStatusOkBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsStatusError}" Value="True">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource NvStatusErrorBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding StatusMessage}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                </Border>
+
+                <Border CornerRadius="6"
+                        Padding="12,10"
+                        Margin="0,0,0,14"
+                        Background="{DynamicResource NvCardInsetBrush}"
+                        BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                        BorderThickness="1"
+                        Visibility="{Binding ShowRebootRecommendation, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="Power24" FontSize="16" Foreground="{DynamicResource NvStatusInfoBrush}" Margin="0,0,10,0" />
+                        <TextBlock Text="{loc:Loc Tweaks_RebootNotice}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Presets & JSON Profile Sharing -->
+                <ui:Card Margin="0,0,0,18">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <TextBlock Text="{loc:Loc Tweaks_PresetsTitle}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <WrapPanel>
+                                <ui:Button Command="{Binding LoadDefaultsPresetCommand}" Appearance="Secondary" Padding="10,6" Margin="0,0,8,4">
+                                    <TextBlock Text="{loc:Loc Tweaks_Preset_Defaults}" FontSize="12" />
+                                </ui:Button>
+                                <ui:Button Command="{Binding LoadCompetitivePresetCommand}" Appearance="Secondary" Padding="10,6" Margin="0,0,8,4">
+                                    <TextBlock Text="{loc:Loc Tweaks_Preset_Competitive}" FontSize="12" />
+                                </ui:Button>
+                                <ui:Button Command="{Binding LoadQuietLegacyPresetCommand}" Appearance="Secondary" Padding="10,6" Margin="0,0,8,4">
+                                    <TextBlock Text="{loc:Loc Tweaks_Preset_QuietLegacy}" FontSize="12" />
+                                </ui:Button>
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Bottom">
+                            <WrapPanel>
+                                <ui:Button Command="{Binding ExportProfileCommand}" Appearance="Secondary" Padding="10,6" Margin="0,0,8,4">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="14" Margin="0,0,6,0" />
+                                        <TextBlock Text="{loc:Loc Tweaks_ExportProfileButton}" FontSize="12" />
+                                    </StackPanel>
+                                </ui:Button>
+                                <ui:Button Command="{Binding ImportProfileCommand}" Appearance="Secondary" Padding="10,6" Margin="0,0,0,4">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="FolderOpen24" FontSize="14" Margin="0,0,6,0" />
+                                        <TextBlock Text="{loc:Loc Tweaks_ImportProfileButton}" FontSize="12" />
+                                    </StackPanel>
+                                </ui:Button>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Grid>
+                </ui:Card>
+
+                <!-- Section 1: Windows & Hardware Tweaks -->
+                <TextBlock Text="{loc:Loc Tweaks_SectionSystem}" FontSize="15.5" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+                <!-- Card 1: PCIe MSI Mode -->
+                <ui:Card Margin="0,0,0,12">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tweaks_Msi_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                    <Border CornerRadius="3" Padding="5,1" Margin="0,0,6,0" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc Badge_Admin}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
+                                    </Border>
+                                    <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc Badge_RebootRequired}" FontSize="10" Foreground="{DynamicResource NvStatusInfoBrush}" FontWeight="SemiBold" />
+                                    </Border>
+                                </WrapPanel>
+                                <TextBlock Text="{loc:Loc Tweaks_Msi_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                    <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding CurrentMsiDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <ui:ToggleSwitch IsChecked="{Binding TargetEnableMsiMode, Mode=TwoWay}" Margin="0,0,12,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tweaks_MsiPriority_Label}"
+                                               FontSize="11.5"
+                                               Foreground="{DynamicResource NvTextMutedBrush}"
+                                               Margin="0,0,6,0"
+                                               VerticalAlignment="Center" />
+                                    <ComboBox MinWidth="170"
+                                              ItemsSource="{Binding MsiPriorityOptions}"
+                                              DisplayMemberPath="Label"
+                                              SelectedValuePath="Value"
+                                              SelectedValue="{Binding SelectedMsiPriority, Mode=TwoWay}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <ItemsControl ItemsSource="{Binding DetectedNvidiaMsiDevices}"
+                                      Visibility="{Binding HasNvidiaMsiDevices, Converter={StaticResource BoolToVis}}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border CornerRadius="4"
+                                            Padding="8,5"
+                                            Margin="0,4,0,0"
+                                            Background="{DynamicResource NvCardInsetBrush}"
+                                            BorderBrush="{DynamicResource NvBorderSubtleBrush}"
+                                            BorderThickness="1">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding DeviceName}" FontSize="12" FontWeight="SemiBold" Margin="0,0,10,0" />
+                                            <TextBlock Grid.Column="1" Text="{Binding DeviceInstanceId}" FontFamily="{StaticResource NvMonoFont}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" Text="{Binding CurrentStatusText}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" Opacity="0.88" Margin="10,0,0,0" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ui:Card>
+
+                <!-- Card 2: Multi-Plane Overlay (MPO) -->
+                <ui:Card Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Loc Tweaks_Mpo_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Border CornerRadius="3" Padding="5,1" Margin="0,0,6,0" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Badge_Admin}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
+                                </Border>
+                                <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Badge_RebootRequired}" FontSize="10" Foreground="{DynamicResource NvStatusInfoBrush}" FontWeight="SemiBold" />
+                                </Border>
+                            </WrapPanel>
+                            <TextBlock Text="{loc:Loc Tweaks_Mpo_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding CurrentMpoDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <TextBlock Text="{loc:Loc Tweaks_Mpo_DisableLabel}" FontSize="12" Opacity="0.85" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <ui:ToggleSwitch IsChecked="{Binding TargetDisableMpo, Mode=TwoWay}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </ui:Card>
+
+                <!-- Card 3: HAGS -->
+                <ui:Card Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Loc Tweaks_Hags_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusWarnBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{loc:Loc Tweaks_Risk_Medium}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Border CornerRadius="3" Padding="5,1" Margin="0,0,6,0" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Badge_Admin}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
+                                </Border>
+                                <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Badge_RebootRequired}" FontSize="10" Foreground="{DynamicResource NvStatusInfoBrush}" FontWeight="SemiBold" />
+                                </Border>
+                            </WrapPanel>
+                            <TextBlock Text="{loc:Loc Tweaks_Hags_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding CurrentHagsDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <TextBlock Text="{loc:Loc Tweaks_EnableLabel}" FontSize="12" Opacity="0.85" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <ui:ToggleSwitch IsChecked="{Binding TargetEnableHags, Mode=TwoWay}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </ui:Card>
+
+                <!-- Card 4: NVIDIA Telemetry Opt-Out -->
+                <ui:Card Margin="0,0,0,20">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Loc Tweaks_Telemetry_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Badge_Admin}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
+                                </Border>
+                            </WrapPanel>
+                            <TextBlock Text="{loc:Loc Tweaks_Telemetry_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding CurrentTelemetryDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <TextBlock Text="{loc:Loc Tweaks_Telemetry_DisableLabel}" FontSize="12" Opacity="0.85" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <ui:ToggleSwitch IsChecked="{Binding TargetDisableTelemetry, Mode=TwoWay}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </ui:Card>
+
+                <!-- Section 2: Native NVAPI Global Driver Profile -->
+                <TextBlock Text="{loc:Loc Tweaks_SectionDriverProfile}" FontSize="15.5" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+                <Border CornerRadius="6"
+                        Padding="12,10"
+                        Margin="0,0,0,12"
+                        Background="{DynamicResource NvCardInsetBrush}"
+                        BorderBrush="{DynamicResource NvStatusWarnBrush}"
+                        BorderThickness="1"
+                        Visibility="{Binding IsNvApiUnavailable, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="Warning24" FontSize="16" Foreground="{DynamicResource NvStatusWarnBrush}" Margin="0,0,10,0" />
+                        <TextBlock Text="{loc:Loc Tweaks_NvApiUnavailableBanner}" FontSize="12.5" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Card 5: Low Latency Mode -->
+                <ui:Card Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Loc Tweaks_LowLatency_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
+                            </WrapPanel>
+                            <TextBlock Text="{loc:Loc Tweaks_LowLatency_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding CurrentLowLatencyDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <ComboBox MinWidth="260"
+                                      IsEnabled="{Binding IsNvApiAvailable}"
+                                      ItemsSource="{Binding LowLatencyOptions}"
+                                      DisplayMemberPath="Label"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding SelectedLowLatencyMode, Mode=TwoWay}" />
+                        </StackPanel>
+                    </Grid>
+                </ui:Card>
+
+                <!-- Card 6: Frame Rate Limiter V3 -->
+                <ui:Card Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Loc Tweaks_FpsLimit_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
+                            </WrapPanel>
+                            <TextBlock Text="{loc:Loc Tweaks_FpsLimit_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                            <!-- Quick Chips -->
+                            <WrapPanel IsEnabled="{Binding IsNvApiAvailable}">
+                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="0" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
+                                    <TextBlock Text="{loc:Loc Tweaks_Opt_Off}" FontSize="11.5" />
+                                </ui:Button>
+                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="60" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
+                                    <TextBlock Text="60" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                </ui:Button>
+                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="120" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
+                                    <TextBlock Text="120" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                </ui:Button>
+                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="141" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
+                                    <TextBlock Text="141" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                </ui:Button>
+                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="144" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
+                                    <TextBlock Text="144" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                </ui:Button>
+                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="162" Appearance="Secondary" Padding="9,4" Margin="0,0,0,4">
+                                    <TextBlock Text="162" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                </ui:Button>
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding CurrentFpsLimitDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <TextBox Width="110"
+                                         IsEnabled="{Binding IsNvApiAvailable}"
+                                         Text="{Binding TargetFpsLimitText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         FontFamily="{StaticResource NvMonoFont}"
+                                         HorizontalContentAlignment="Right" />
+                                <TextBlock Text="FPS" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </ui:Card>
+
+                <!-- Card 7: Power Management Mode -->
+                <ui:Card Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Loc Tweaks_Power_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusWarnBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{loc:Loc Tweaks_Risk_Medium}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
+                            </WrapPanel>
+                            <TextBlock Text="{loc:Loc Tweaks_Power_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding CurrentPowerManagementDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <ComboBox MinWidth="260"
+                                      IsEnabled="{Binding IsNvApiAvailable}"
+                                      ItemsSource="{Binding PowerManagementOptions}"
+                                      DisplayMemberPath="Label"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding SelectedPowerManagement, Mode=TwoWay}" />
+                        </StackPanel>
+                    </Grid>
+                </ui:Card>
+
+                <!-- Card 8: Shader Cache Size -->
+                <ui:Card>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Loc Tweaks_ShaderCache_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
+                            </WrapPanel>
+                            <TextBlock Text="{loc:Loc Tweaks_ShaderCache_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding CurrentShaderCacheDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <ComboBox MinWidth="260"
+                                      IsEnabled="{Binding IsNvApiAvailable}"
+                                      ItemsSource="{Binding ShaderCacheOptions}"
+                                      DisplayMemberPath="Label"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding SelectedShaderCacheSize, Mode=TwoWay}" />
+                        </StackPanel>
+                    </Grid>
+                </ui:Card>
+
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

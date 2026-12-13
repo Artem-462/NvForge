@@ -1,0 +1,534 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using NvForge.Core.Localization;
+using NvForge.Core.Logging;
+using NvForge.Core.Models;
+using NvForge.Core.Services;
+using NvForge.UI.Theming;
+using Wpf.Ui.Appearance;
+
+namespace NvForge.UI.ViewModels;
+
+/// <summary>
+/// Coordinates navigation, Dry-Run safety mode, theming, localization, and hardware views.
+/// </summary>
+public sealed partial class MainViewModel : ObservableObject, IDisposable
+{
+    private readonly IHardwareDiagnosticService _diagnosticService;
+    private readonly AppSettingsService _settingsService;
+    private readonly IDiagnosticLogger _logger;
+    private readonly ILocalizationService _localization;
+    private readonly Dispatcher _dispatcher;
+    private bool _disposed;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDashboardActive))]
+    [NotifyPropertyChangedFor(nameof(IsDriverStudioActive))]
+    [NotifyPropertyChangedFor(nameof(IsSafeTweaksActive))]
+    [NotifyPropertyChangedFor(nameof(IsLogsActive))]
+    [NotifyPropertyChangedFor(nameof(IsAboutActive))]
+    [NotifyPropertyChangedFor(nameof(IsExperimentalLabActive))]
+    private NavSection _currentSection = NavSection.Dashboard;
+
+    [ObservableProperty]
+    private bool _isExperimentalLabEnabled;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLiveMode))]
+    private bool _isDryRunMode = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ThemeLabel))]
+    private bool _isDarkTheme = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLanguageEn))]
+    [NotifyPropertyChangedFor(nameof(IsLanguageRu))]
+    [NotifyPropertyChangedFor(nameof(IsLanguageUk))]
+    private string _currentLanguage = "en";
+
+    [ObservableProperty]
+    private bool _isLoading;
+
+    [ObservableProperty]
+    private bool _copiedFeedbackVisible;
+
+    [ObservableProperty]
+    private SystemDiagnosticReport? _diagnosticReport;
+
+    public MainViewModel(
+        IHardwareDiagnosticService diagnosticService,
+        DriverStudioViewModel driverStudio,
+        SafeTweaksViewModel safeTweaks,
+        ExperimentalLabViewModel experimentalLab,
+        AppSettingsService settingsService,
+        IDiagnosticLogger logger,
+        ILocalizationService localization,
+        Dispatcher? dispatcher = null)
+    {
+        _diagnosticService = diagnosticService ?? throw new ArgumentNullException(nameof(diagnosticService));
+        DriverStudio = driverStudio ?? throw new ArgumentNullException(nameof(driverStudio));
+        SafeTweaks = safeTweaks ?? throw new ArgumentNullException(nameof(safeTweaks));
+        ExperimentalLab = experimentalLab ?? throw new ArgumentNullException(nameof(experimentalLab));
+        _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _localization = localization ?? throw new ArgumentNullException(nameof(localization));
+        _dispatcher = dispatcher ?? Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+
+        _currentLanguage = _localization.CurrentLanguage;
+        DriverStudio.IsDryRunMode = IsDryRunMode;
+        SafeTweaks.IsDryRunMode = IsDryRunMode;
+
+        AppSettings loadedSettings = _settingsService.Load();
+        _isExperimentalLabEnabled = loadedSettings.EnableExperimentalLab;
+
+        foreach (DiagnosticLogEntry entry in _logger.Entries)
+        {
+            LogEntries.Add(entry);
+        }
+
+        _logger.EntryLogged += OnLoggerEntryLogged;
+        _logger.LogsCleared += OnLoggerLogsCleared;
+        _localization.LanguageChanged += OnLanguageChanged;
+    }
+
+    public DriverStudioViewModel DriverStudio { get; }
+    public SafeTweaksViewModel SafeTweaks { get; }
+    public ExperimentalLabViewModel ExperimentalLab { get; }
+
+    public ObservableCollection<DiagnosticLogEntry> LogEntries { get; } = [];
+
+    public IReadOnlyList<DiagnosticLogEntry> RecentLogEntries =>
+        LogEntries.TakeLast(6).Reverse().ToList();
+
+    public int LogCount => LogEntries.Count;
+    public bool HasLogs => LogEntries.Count > 0;
+
+    public bool IsLiveMode => !IsDryRunMode;
+
+    public bool IsDashboardActive => CurrentSection == NavSection.Dashboard;
+    public bool IsDriverStudioActive => CurrentSection == NavSection.DriverStudio;
+    public bool IsSafeTweaksActive => CurrentSection == NavSection.SafeTweaks;
+    public bool IsLogsActive => CurrentSection == NavSection.Logs;
+    public bool IsAboutActive => CurrentSection == NavSection.About;
+    public bool IsExperimentalLabActive => CurrentSection == NavSection.ExperimentalLab;
+
+    public bool IsLanguageEn => string.Equals(CurrentLanguage, "en", StringComparison.OrdinalIgnoreCase);
+    public bool IsLanguageRu => string.Equals(CurrentLanguage, "ru", StringComparison.OrdinalIgnoreCase);
+    public bool IsLanguageUk => string.Equals(CurrentLanguage, "uk", StringComparison.OrdinalIgnoreCase);
+
+    public string AppVersionDisplay => $"v{DiagnosticReport?.AppVersion ?? "0.3.0"}";
+    public string RuntimeDisplay => $".NET {Environment.Version.Major}.{Environment.Version.Minor} (win-x64)";
+    public string ThemeLabel => IsDarkTheme
+        ? _localization.GetString("Header_ThemeDark")
+        : _localization.GetString("Header_ThemeLight");
+
+    public string LastScanDisplay => DiagnosticReport is null
+        ? "--"
+        : DiagnosticReport.CollectedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+
+    public bool HasNvidiaGpu => DiagnosticReport?.PrimaryGpu.IsDetected == true && DiagnosticReport.PrimaryGpu.IsNvidia;
+    public bool HasNoNvidiaGpu => DiagnosticReport is not null && !HasNvidiaGpu;
+    public bool HasOtherAdapters => DiagnosticReport?.OtherAdapters.Count > 0;
+
+    public string GpuModelDisplay => HasNvidiaGpu
+        ? DiagnosticReport!.PrimaryGpu.Name
+        : _localization.GetString("GpuCard_NoNvidiaDetected");
+
+    public string CompactGpuNameDisplay
+    {
+        get
+        {
+            if (!HasNvidiaGpu)
+            {
+                return _localization.GetString("GpuCard_NoNvidiaDetected");
+            }
+
+            string name = DiagnosticReport!.PrimaryGpu.Name.Trim();
+            if (name.StartsWith("NVIDIA GeForce ", StringComparison.OrdinalIgnoreCase))
+            {
+                return name["NVIDIA GeForce ".Length..].Trim();
+            }
+
+            if (name.StartsWith("NVIDIA ", StringComparison.OrdinalIgnoreCase))
+            {
+                return name["NVIDIA ".Length..].Trim();
+            }
+
+            return name;
+        }
+    }
+
+    public string HardwareFooterDetailDisplay
+    {
+        get
+        {
+            if (!HasNvidiaGpu)
+            {
+                return "--";
+            }
+
+            string driver = DriverVersionDisplay;
+            string vram = VramDisplay;
+            return string.IsNullOrWhiteSpace(vram) || vram is "--" or "Unknown" or "N/A"
+                ? driver
+                : $"{driver} | {vram}";
+        }
+    }
+
+    public string HardwareFooterTooltip => HasNvidiaGpu
+        ? $"{GpuModelDisplay} | {DriverVersionDisplay} | {GpuArchitectureDisplay}"
+        : GpuModelDisplay;
+
+    public string GpuArchitectureDisplay => DiagnosticReport?.PrimaryGpu.Architecture is null or GpuArchitecture.Unknown
+        ? _localization.GetString("Status_Unknown")
+        : DiagnosticReport.PrimaryGpu.Architecture.ToDisplayName();
+    public string DriverVersionDisplay => DiagnosticReport?.PrimaryGpu.FormattedDriverVersion ?? "--";
+    public string RawDriverVersionDisplay => DiagnosticReport?.PrimaryGpu.RawDriverVersion ?? "--";
+    public string DriverDateDisplay => DiagnosticReport?.PrimaryGpu.DriverDate ?? "--";
+    public string VramDisplay => DiagnosticReport?.PrimaryGpu.VramFormatted ?? "--";
+    public string PciIdDisplay => DiagnosticReport?.PrimaryGpu.PciIdDisplay ?? "--";
+    public string AdapterStatusDisplay => DiagnosticReport?.PrimaryGpu.AdapterStatus ?? "--";
+
+    public IReadOnlyList<SecondaryAdapterInfo> OtherAdapters =>
+        DiagnosticReport?.OtherAdapters ?? Array.Empty<SecondaryAdapterInfo>();
+
+    public string WindowsOsDisplay => DiagnosticReport?.Windows.FullDisplayString ?? "--";
+    public string WindowsArchDisplay => DiagnosticReport?.Windows.OsArchitecture ?? "--";
+
+    public string HagsStatusDisplay => DiagnosticReport?.Features.HagsStatus switch
+    {
+        HagsStatus.Enabled => _localization.GetString("Status_Enabled"),
+        HagsStatus.Disabled => _localization.GetString("Status_Disabled"),
+        HagsStatus.Unsupported => _localization.GetString("Status_Unsupported"),
+        _ => _localization.GetString("Status_Unknown")
+    };
+
+    public bool IsHagsEnabled => DiagnosticReport?.Features.HagsStatus == HagsStatus.Enabled;
+
+    public string ReBarStatusDisplay => DiagnosticReport?.Features.ResizableBarStatus switch
+    {
+        ResizableBarStatus.Enabled => _localization.GetString("Status_Enabled"),
+        ResizableBarStatus.Disabled => _localization.GetString("Status_Disabled"),
+        ResizableBarStatus.Unsupported => _localization.GetString("Status_Unsupported"),
+        _ => _localization.GetString("Status_Unknown")
+    };
+
+    public bool IsReBarEnabled => DiagnosticReport?.Features.ResizableBarStatus == ResizableBarStatus.Enabled;
+
+    public string ReBarDetailsDisplay
+    {
+        get
+        {
+            FeatureReadinessInfo? features = DiagnosticReport?.Features;
+            if (features is null)
+            {
+                return string.Empty;
+            }
+
+            if (string.IsNullOrWhiteSpace(features.ResizableBarDetailsKey))
+            {
+                return features.ResizableBarDetails;
+            }
+
+            return string.IsNullOrWhiteSpace(features.ResizableBarDetailsArg)
+                ? _localization.GetString(features.ResizableBarDetailsKey)
+                : _localization.Format(features.ResizableBarDetailsKey, features.ResizableBarDetailsArg);
+        }
+    }
+
+    public bool HasReBarDetails => !string.IsNullOrWhiteSpace(ReBarDetailsDisplay);
+
+    public string AdvisorBranchBadge => DiagnosticReport?.DriverRecommendation.RecommendedBranch ?? "N/A";
+    public string AdvisorTitle => DiagnosticReport is null
+        ? string.Empty
+        : _localization.GetString(DiagnosticReport.DriverRecommendation.TitleKey);
+    public string AdvisorSummary => DiagnosticReport is null
+        ? string.Empty
+        : _localization.GetString(DiagnosticReport.DriverRecommendation.SummaryKey);
+    public string AdvisorReason => DiagnosticReport is null
+        ? string.Empty
+        : _localization.GetString(DiagnosticReport.DriverRecommendation.ReasonKey);
+
+    public bool IsAdvisorOptimal => DiagnosticReport?.DriverRecommendation.IsCurrentDriverOptimal == true;
+    public bool IsAdvisorWarning => DiagnosticReport is not null && !IsAdvisorOptimal;
+    public bool IsAdvisorLegacyOrWarning => IsAdvisorWarning;
+    public bool IsAdvisorCurrent => IsAdvisorOptimal;
+
+    public string AdvisorStatusBadgeText
+    {
+        get
+        {
+            if (DiagnosticReport is null)
+            {
+                return string.Empty;
+            }
+
+            if (IsAdvisorOptimal)
+            {
+                return _localization.GetString("Advisor_StatusOptimal");
+            }
+
+            return DiagnosticReport.DriverRecommendation.Tier == DriverBranchTier.NoNvidiaGpu
+                ? _localization.GetString("Advisor_StatusNoGpu")
+                : _localization.GetString("Advisor_StatusAttention");
+        }
+    }
+
+    partial void OnIsDryRunModeChanged(bool value)
+    {
+        DriverStudio.IsDryRunMode = value;
+        SafeTweaks.IsDryRunMode = value;
+        if (value)
+        {
+            _logger.LogInfo("Safety", "Global safety toggle set to Dry-Run Mode (Safe Preview).");
+        }
+        else
+        {
+            _logger.LogWarning("Safety", "Global safety toggle switched to Active Mode (Live Changes enabled).");
+        }
+    }
+
+    partial void OnIsExperimentalLabEnabledChanged(bool value)
+    {
+        _settingsService.Save(new AppSettings
+        {
+            SchemaVersion = 1,
+            EnableExperimentalLab = value
+        });
+
+        _logger.LogInfo("Settings", $"Experimental Lab opt-in set to {(value ? "ON" : "OFF")}.");
+
+        if (!value && CurrentSection == NavSection.ExperimentalLab)
+        {
+            Navigate(NavSection.About);
+        }
+        else
+        {
+            ExperimentalLab.SetViewActive(value && CurrentSection == NavSection.ExperimentalLab);
+        }
+    }
+
+    [RelayCommand]
+    private void Navigate(NavSection section)
+    {
+        if (section == NavSection.ExperimentalLab && !IsExperimentalLabEnabled)
+        {
+            section = NavSection.Dashboard;
+        }
+
+        CurrentSection = section;
+        if (section == NavSection.DriverStudio)
+        {
+            _ = DriverStudio.InitializeReadOnlyIfNeededCommand.ExecuteAsync(null);
+        }
+        else if (section == NavSection.SafeTweaks)
+        {
+            _ = SafeTweaks.InitializeReadOnlyIfNeededCommand.ExecuteAsync(null);
+        }
+
+        ExperimentalLab.SetViewActive(section == NavSection.ExperimentalLab && IsExperimentalLabEnabled);
+    }
+
+    [RelayCommand]
+    private void SetLanguage(string? languageCode)
+    {
+        if (string.IsNullOrWhiteSpace(languageCode))
+        {
+            return;
+        }
+
+        _localization.SetLanguage(languageCode);
+        CurrentLanguage = _localization.CurrentLanguage;
+        _logger.LogInfo("UI", $"Switched display language to '{_localization.CurrentLanguage.ToUpperInvariant()}'.");
+    }
+
+    [RelayCommand]
+    private void ToggleTheme()
+    {
+        IsDarkTheme = !IsDarkTheme;
+        ApplicationTheme targetTheme = IsDarkTheme ? ApplicationTheme.Dark : ApplicationTheme.Light;
+        ApplicationThemeManager.Apply(targetTheme, Wpf.Ui.Controls.WindowBackdropType.Mica, updateAccent: true);
+        ThemePaletteManager.Apply(IsDarkTheme);
+        _logger.LogInfo("UI", $"Switched application theme to {targetTheme}.");
+    }
+
+    [RelayCommand]
+    private async Task RefreshDiagnosticsAsync()
+    {
+        if (IsLoading)
+        {
+            return;
+        }
+
+        IsLoading = true;
+        try
+        {
+            SystemDiagnosticReport report = await _diagnosticService.CollectDiagnosticsAsync();
+            DiagnosticReport = report;
+            RaiseReportPropertiesChanged();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Diagnostics", $"Diagnostic scan failed unexpectedly: {ex.Message}");
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopyDiagnosticsAsync()
+    {
+        if (DiagnosticReport is null)
+        {
+            return;
+        }
+
+        try
+        {
+            string markdown = DiagnosticReportFormatter.ToMarkdown(DiagnosticReport);
+            Clipboard.SetText(markdown);
+            _logger.LogInfo("Diagnostics", "Copied Markdown diagnostic report to clipboard.");
+
+            CopiedFeedbackVisible = true;
+            await Task.Delay(2200);
+            CopiedFeedbackVisible = false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Diagnostics", $"Failed to copy diagnostics to clipboard: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void CopyLogs()
+    {
+        try
+        {
+            string text = _logger.ExportPlainText();
+            if (!string.IsNullOrEmpty(text))
+            {
+                Clipboard.SetText(text);
+                _logger.LogInfo("Logs", "Copied logs to clipboard.");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Logs", $"Unable to copy logs to clipboard: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void ClearLogs()
+    {
+        _logger.Clear();
+    }
+
+    private void OnLoggerEntryLogged(object? sender, DiagnosticLogEntry entry)
+    {
+        if (_dispatcher.CheckAccess())
+        {
+            AppendLogEntry(entry);
+        }
+        else
+        {
+            _dispatcher.BeginInvoke(() => AppendLogEntry(entry));
+        }
+    }
+
+    private void AppendLogEntry(DiagnosticLogEntry entry)
+    {
+        LogEntries.Add(entry);
+        OnPropertyChanged(nameof(RecentLogEntries));
+        OnPropertyChanged(nameof(LogCount));
+        OnPropertyChanged(nameof(HasLogs));
+    }
+
+    private void OnLoggerLogsCleared(object? sender, EventArgs e)
+    {
+        if (_dispatcher.CheckAccess())
+        {
+            ClearLogCollection();
+        }
+        else
+        {
+            _dispatcher.BeginInvoke(ClearLogCollection);
+        }
+    }
+
+    private void ClearLogCollection()
+    {
+        LogEntries.Clear();
+        OnPropertyChanged(nameof(RecentLogEntries));
+        OnPropertyChanged(nameof(LogCount));
+        OnPropertyChanged(nameof(HasLogs));
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        CurrentLanguage = _localization.CurrentLanguage;
+        OnPropertyChanged(nameof(ThemeLabel));
+        RaiseReportPropertiesChanged();
+        DriverStudio.RefreshLocalizedTexts();
+        SafeTweaks.RefreshLocalizedTexts();
+        ExperimentalLab.RefreshLocalizedTexts();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _logger.EntryLogged -= OnLoggerEntryLogged;
+        _logger.LogsCleared -= OnLoggerLogsCleared;
+        _localization.LanguageChanged -= OnLanguageChanged;
+        ExperimentalLab.Dispose();
+    }
+
+    private void RaiseReportPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(AppVersionDisplay));
+        OnPropertyChanged(nameof(LastScanDisplay));
+        OnPropertyChanged(nameof(HasNvidiaGpu));
+        OnPropertyChanged(nameof(HasNoNvidiaGpu));
+        OnPropertyChanged(nameof(HasOtherAdapters));
+        OnPropertyChanged(nameof(GpuModelDisplay));
+        OnPropertyChanged(nameof(CompactGpuNameDisplay));
+        OnPropertyChanged(nameof(HardwareFooterDetailDisplay));
+        OnPropertyChanged(nameof(HardwareFooterTooltip));
+        OnPropertyChanged(nameof(GpuArchitectureDisplay));
+        OnPropertyChanged(nameof(DriverVersionDisplay));
+        OnPropertyChanged(nameof(RawDriverVersionDisplay));
+        OnPropertyChanged(nameof(DriverDateDisplay));
+        OnPropertyChanged(nameof(VramDisplay));
+        OnPropertyChanged(nameof(PciIdDisplay));
+        OnPropertyChanged(nameof(AdapterStatusDisplay));
+        OnPropertyChanged(nameof(OtherAdapters));
+        OnPropertyChanged(nameof(WindowsOsDisplay));
+        OnPropertyChanged(nameof(WindowsArchDisplay));
+        OnPropertyChanged(nameof(HagsStatusDisplay));
+        OnPropertyChanged(nameof(IsHagsEnabled));
+        OnPropertyChanged(nameof(ReBarStatusDisplay));
+        OnPropertyChanged(nameof(IsReBarEnabled));
+        OnPropertyChanged(nameof(ReBarDetailsDisplay));
+        OnPropertyChanged(nameof(HasReBarDetails));
+        OnPropertyChanged(nameof(AdvisorBranchBadge));
+        OnPropertyChanged(nameof(AdvisorTitle));
+        OnPropertyChanged(nameof(AdvisorSummary));
+        OnPropertyChanged(nameof(AdvisorReason));
+        OnPropertyChanged(nameof(IsAdvisorOptimal));
+        OnPropertyChanged(nameof(IsAdvisorWarning));
+        OnPropertyChanged(nameof(IsAdvisorLegacyOrWarning));
+        OnPropertyChanged(nameof(IsAdvisorCurrent));
+        OnPropertyChanged(nameof(AdvisorStatusBadgeText));
+    }
+}

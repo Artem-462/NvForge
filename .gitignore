@@ -1,0 +1,40 @@
+## .NET / Visual Studio / Rider / VS Code
+bin/
+obj/
+out/
+publish/
+artifacts/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.idea/
+*.DotSettings.user
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# Test results & coverage
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+coverage*.json
+
+# Build caches & logs
+*.log
+*.tmp
+*.bak
+*.cache
+project.lock.json
+project.fragment.lock.json
+*.nuget.props
+*.nuget.targets
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
