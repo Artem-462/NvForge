@@ -1,6 +1,7 @@
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using NvForge.Core;
 using NvForge.Core.Experimental;
 using NvForge.Core.Infrastructure;
 using NvForge.Core.Localization;
@@ -37,14 +38,16 @@ public partial class App : Application
             lang => uiAssembly.GetManifestResourceStream($"NvForge.UI.Locales.{lang}.json"));
         LocalizationHolder.Initialize(localization);
 
+        string appVersion = AppVersionInfo.GetVersion(uiAssembly);
+
         _logger = new DiagnosticLogger();
-        _logger.LogInfo("App", "NvForge v0.3.0 initialized in Dry-Run Mode (Safe Preview).");
+        _logger.LogInfo("App", $"NvForge v{appVersion} initialized in Dry-Run Mode (Safe Preview).");
 
         var envProvider = new WindowsEnvironmentPathProvider();
         var privilegeChecker = new WindowsPrivilegeChecker();
         var bootModeProvider = new WindowsBootModeProvider();
         var commandRunner = new WindowsSystemCommandRunner();
-        var shellLauncher = new WindowsShellLauncher();
+        var shellLauncher = new WindowsShellLauncher(_logger);
         var pnpEnumerator = new WmiPnpDriverEnumerator();
         var pciEnumerator = new WmiPciDeviceEnumerator();
         var serviceOperator = new WindowsServiceOperator(commandRunner);
@@ -56,7 +59,7 @@ public partial class App : Application
         var nvmlClient = new NativeNvmlClient();
 
         var settingsService = new AppSettingsService(fileSystem, envProvider, _logger);
-        var diagnosticService = new HardwareDiagnosticService(_logger, appVersion: "0.3.0");
+        var diagnosticService = new HardwareDiagnosticService(_logger, appVersion);
         var purgeService = new NvPurgeService(
             pnpEnumerator,
             serviceOperator,

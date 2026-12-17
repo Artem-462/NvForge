@@ -22,10 +22,10 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
     private readonly IDiagnosticLogger _logger;
     private readonly string _appVersion;
 
-    public HardwareDiagnosticService(IDiagnosticLogger logger, string appVersion = "0.1.0")
+    public HardwareDiagnosticService(IDiagnosticLogger logger, string? appVersion = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _appVersion = string.IsNullOrWhiteSpace(appVersion) ? "0.1.0" : appVersion;
+        _appVersion = string.IsNullOrWhiteSpace(appVersion) ? AppVersionInfo.Current : appVersion.Trim();
     }
 
     public Task<SystemDiagnosticReport> CollectDiagnosticsAsync(CancellationToken cancellationToken = default)

@@ -178,7 +178,7 @@ public sealed record SafeTweaksProfileDocument
 {
     public int SchemaVersion { get; init; } = 1;
     public string ProfileName { get; init; } = "Custom NvForge Profile";
-    public string AppVersion { get; init; } = "0.3.0";
+    public string AppVersion { get; init; } = AppVersionInfo.Current;
     public DateTime ExportedAtUtc { get; init; } = DateTime.UtcNow;
     public bool EnableMsiMode { get; init; }
     public string MsiPriority { get; init; } = nameof(MsiDevicePriority.Undefined);

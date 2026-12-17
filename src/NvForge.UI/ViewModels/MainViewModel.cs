@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using NvForge.Core;
 using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
@@ -121,7 +122,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsLanguageRu => string.Equals(CurrentLanguage, "ru", StringComparison.OrdinalIgnoreCase);
     public bool IsLanguageUk => string.Equals(CurrentLanguage, "uk", StringComparison.OrdinalIgnoreCase);
 
-    public string AppVersionDisplay => $"v{DiagnosticReport?.AppVersion ?? "0.3.0"}";
+    public string AppVersionDisplay => $"v{DiagnosticReport?.AppVersion ?? AppVersionInfo.GetVersion(typeof(MainViewModel).Assembly)}";
     public string RuntimeDisplay => $".NET {Environment.Version.Major}.{Environment.Version.Minor} (win-x64)";
     public string ThemeLabel => IsDarkTheme
         ? _localization.GetString("Header_ThemeDark")

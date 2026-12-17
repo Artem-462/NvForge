@@ -47,13 +47,13 @@ Release binaries built by GitHub Actions are currently unsigned. Windows Defende
 
 All official binaries are built directly from this repository by [`.github/workflows/release.yml`](.github/workflows/release.yml). You can audit the source or build locally from source below.
 
-### Release v0.3.0 Verification
+### Verification
 
-- **File:** `NvForge.exe` (`74,540,384` bytes)
-- **SHA-256:** `9c5b5cbc374ff74a0fd9cec155a6030e1230037922c53457f61a72e2960210f7`
-- **VirusTotal:** [0/69 detections](https://www.virustotal.com/gui/file/9c5b5cbc374ff74a0fd9cec155a6030e1230037922c53457f61a72e2960210f7)
+Every GitHub Release on the [Releases page](https://github.com/Artem-462/NvForge/releases) includes an auto-generated `SHA256SUMS.txt` checksum file and a VirusTotal scan link for the published `NvForge.exe` binary. You can verify a downloaded binary locally with PowerShell:
 
-![VirusTotal Report v0.3.0](docs/screenshots/virustotal_v0.3.0.png)
+```powershell
+Get-FileHash .\NvForge.exe -Algorithm SHA256
+```
 
 ## Building from Source
 

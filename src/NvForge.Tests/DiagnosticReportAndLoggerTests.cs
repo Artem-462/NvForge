@@ -1,3 +1,4 @@
+using NvForge.Core;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Core.Services;
@@ -96,5 +97,18 @@ public sealed class DiagnosticReportAndLoggerTests
         Assert.NotNull(report.Features);
         Assert.NotNull(report.DriverRecommendation);
         Assert.NotEmpty(logger.Entries);
+    }
+
+    [Fact]
+    public void AppVersionInfo_ResolvesCurrentVersionAndStripsCommitSuffix()
+    {
+        Assert.Equal("0.3.1", AppVersionInfo.Current);
+        Assert.Equal("0.3.1", new SystemDiagnosticReport().AppVersion);
+        Assert.Equal("0.3.1", AppVersionInfo.NormalizeVersionString("0.3.1+abcdef1234"));
+        Assert.Equal("0.3.1-rc.1", AppVersionInfo.NormalizeVersionString(" v0.3.1-rc.1+deadbeef "));
+        Assert.Null(AppVersionInfo.NormalizeVersionString(null));
+        Assert.Null(AppVersionInfo.NormalizeVersionString("   "));
+        Assert.Null(AppVersionInfo.NormalizeVersionString("+abc"));
+        Assert.Equal(AppVersionInfo.FallbackVersion, AppVersionInfo.GetVersion(null));
     }
 }

@@ -16,7 +16,7 @@ public static class SafeTweaksProfileSerializer
     public static string Serialize(
         SafeTweaksDesiredConfig config,
         string profileName = "Custom NvForge Profile",
-        string appVersion = "0.3.0")
+        string? appVersion = null)
     {
         ArgumentNullException.ThrowIfNull(config);
 
@@ -31,7 +31,7 @@ public static class SafeTweaksProfileSerializer
         {
             SchemaVersion = 1,
             ProfileName = string.IsNullOrWhiteSpace(profileName) ? "Custom NvForge Profile" : profileName.Trim(),
-            AppVersion = string.IsNullOrWhiteSpace(appVersion) ? "0.3.0" : appVersion.Trim(),
+            AppVersion = string.IsNullOrWhiteSpace(appVersion) ? AppVersionInfo.Current : appVersion.Trim(),
             ExportedAtUtc = DateTime.UtcNow,
             EnableMsiMode = config.EnableMsiMode,
             MsiPriority = config.MsiPriority.ToString(),
