@@ -1,7 +1,9 @@
 using System.IO;
+using System.Net.Http;
 using System.Reflection;
 using System.Windows;
 using NvForge.Core;
+using NvForge.Core.DriverCatalog;
 using NvForge.Core.Experimental;
 using NvForge.Core.Infrastructure;
 using NvForge.Core.Localization;
@@ -23,6 +25,8 @@ public partial class App : Application
     private DiagnosticLogger? _logger;
     private MainViewModel? _mainViewModel;
     private NativeNvApiDrsClient? _nvApiDrsClient;
+    private HttpClient? _catalogHttpClient;
+    private HttpClient? _downloadHttpClient;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -98,10 +102,36 @@ public partial class App : Application
 
         var nvmlTelemetryService = new NvmlTelemetryService(nvmlClient);
 
+        _catalogHttpClient = new HttpClient(new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(15)
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(15)
+        };
+        _catalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd($"NvForge/{appVersion}");
+
+        _downloadHttpClient = new HttpClient(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(15)
+        })
+        {
+            Timeout = Timeout.InfiniteTimeSpan
+        };
+        _downloadHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd($"NvForge/{appVersion}");
+
+        var catalogService = new NvidiaDriverCatalogService(_catalogHttpClient, _logger);
+        var downloadService = new NvidiaDriverDownloadService(_downloadHttpClient, envProvider, _logger);
+
         var driverStudioVm = new DriverStudioViewModel(
             purgeService,
             stripperService,
             cacheService,
+            catalogService,
+            downloadService,
             shellLauncher,
             bootModeProvider,
             privilegeChecker,
@@ -146,6 +176,8 @@ public partial class App : Application
     {
         _mainViewModel?.Dispose();
         _nvApiDrsClient?.Dispose();
+        _catalogHttpClient?.Dispose();
+        _downloadHttpClient?.Dispose();
         base.OnExit(e);
     }
 }

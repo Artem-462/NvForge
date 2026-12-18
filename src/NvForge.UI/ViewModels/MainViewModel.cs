@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NvForge.Core;
+using NvForge.Core.DriverCatalog;
 using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
@@ -95,6 +96,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _logger.EntryLogged += OnLoggerEntryLogged;
         _logger.LogsCleared += OnLoggerLogsCleared;
         _localization.LanguageChanged += OnLanguageChanged;
+        DriverStudio.DriverLookupStateChanged += OnDriverLookupStateChanged;
     }
 
     public DriverStudioViewModel DriverStudio { get; }
@@ -280,6 +282,39 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsCheckingUpdates => DriverStudio.IsCheckingDriverUpdates;
+    public bool HasUpdateCheckResult => DriverStudio.LatestDriverLookup is not null || DriverStudio.HasDriverLookupError;
+    public bool IsUpdateAvailable => DriverStudio.IsDriverUpdateAvailable;
+    public bool IsDriverUpToDate => DriverStudio.IsDriverUpToDate;
+    public bool IsUpdateCheckWarning =>
+        DriverStudio.HasDriverLookupError ||
+        (DriverStudio.LatestDriverLookup is not null && !IsDriverUpToDate && !IsUpdateAvailable);
+    public bool ShowOpenInDriverStudioLink =>
+        DriverStudio.HasDriverLookupResult || DriverStudio.IsManualSelectionExpanded;
+
+    public string DashboardUpdateStatusText
+    {
+        get
+        {
+            if (IsCheckingUpdates)
+            {
+                return _localization.GetString("Dashboard_UpdateChecking");
+            }
+
+            if (DriverStudio.HasDriverLookupError)
+            {
+                return DriverStudio.DriverFinderStatusMessage;
+            }
+
+            if (DriverStudio.LatestDriverLookup is { Succeeded: true })
+            {
+                return DriverStudio.DriverLookupComparisonText;
+            }
+
+            return _localization.GetString("Dashboard_UpdateIdleHint");
+        }
+    }
+
     partial void OnIsDryRunModeChanged(bool value)
     {
         DriverStudio.IsDryRunMode = value;
@@ -371,6 +406,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             SystemDiagnosticReport report = await _diagnosticService.CollectDiagnosticsAsync();
             DiagnosticReport = report;
+            DriverStudio.UpdateSystemContext(report.PrimaryGpu, report.Windows);
             RaiseReportPropertiesChanged();
         }
         catch (Exception ex)
@@ -381,6 +417,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             IsLoading = false;
         }
+    }
+
+    [RelayCommand]
+    private Task CheckNvidiaUpdatesAsync() => DriverStudio.CheckLatestDriverCommand.ExecuteAsync(null);
+
+    [RelayCommand]
+    private void OpenDriverFinderInStudio()
+    {
+        DriverStudio.ActiveTab = DriverStudioTab.CleanInstaller;
+        Navigate(NavSection.DriverStudio);
     }
 
     [RelayCommand]
@@ -479,6 +525,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         DriverStudio.RefreshLocalizedTexts();
         SafeTweaks.RefreshLocalizedTexts();
         ExperimentalLab.RefreshLocalizedTexts();
+        RaiseDriverUpdatePropertiesChanged();
+    }
+
+    private void OnDriverLookupStateChanged(object? sender, EventArgs e)
+    {
+        RaiseDriverUpdatePropertiesChanged();
+    }
+
+    private void RaiseDriverUpdatePropertiesChanged()
+    {
+        OnPropertyChanged(nameof(IsCheckingUpdates));
+        OnPropertyChanged(nameof(HasUpdateCheckResult));
+        OnPropertyChanged(nameof(IsUpdateAvailable));
+        OnPropertyChanged(nameof(IsDriverUpToDate));
+        OnPropertyChanged(nameof(IsUpdateCheckWarning));
+        OnPropertyChanged(nameof(ShowOpenInDriverStudioLink));
+        OnPropertyChanged(nameof(DashboardUpdateStatusText));
     }
 
     public void Dispose()
@@ -492,6 +555,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _logger.EntryLogged -= OnLoggerEntryLogged;
         _logger.LogsCleared -= OnLoggerLogsCleared;
         _localization.LanguageChanged -= OnLanguageChanged;
+        DriverStudio.DriverLookupStateChanged -= OnDriverLookupStateChanged;
+        DriverStudio.Dispose();
         ExperimentalLab.Dispose();
     }
 

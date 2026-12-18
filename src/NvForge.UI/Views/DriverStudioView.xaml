@@ -640,6 +640,275 @@
                 <!-- ==================== TAB B: CLEAN INSTALLER STRIPPER ==================== -->
                 <StackPanel Visibility="{Binding IsCleanInstallerTab, Converter={StaticResource BoolToVis}}">
 
+                    <!-- Official NVIDIA Driver Finder & Direct Downloader -->
+                    <ui:Card Margin="0,0,0,14">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{loc:Loc DriverFinder_Title}" FontSize="16" FontWeight="SemiBold" />
+                                    <TextBlock Text="{loc:Loc DriverFinder_Subtitle}"
+                                               FontSize="12.5"
+                                               Foreground="{DynamicResource NvTextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,3,0,0" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                    <ui:ProgressRing IsIndeterminate="True"
+                                                     Width="18"
+                                                     Height="18"
+                                                     Margin="0,0,10,0"
+                                                     Visibility="{Binding IsCheckingDriverUpdates, Converter={StaticResource BoolToVis}}" />
+
+                                    <ComboBox MinWidth="150"
+                                              Margin="0,0,8,0"
+                                              ItemsSource="{Binding DriverChannelOptions}"
+                                              DisplayMemberPath="Label"
+                                              SelectedValuePath="Value"
+                                              SelectedValue="{Binding SelectedDriverChannel, Mode=TwoWay}"
+                                              IsEnabled="{Binding IsCheckingDriverUpdates, Converter={StaticResource InverseBool}}" />
+
+                                    <ui:Button Command="{Binding CheckLatestDriverCommand}"
+                                               IsEnabled="{Binding IsCheckingDriverUpdates, Converter={StaticResource InverseBool}}"
+                                               Appearance="Secondary">
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="14" Margin="0,0,6,0" />
+                                            <TextBlock Text="{loc:Loc DriverFinder_CheckLatestButton}" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </ui:Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Manual GPU Selection Toggle -->
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <ui:Button Command="{Binding ToggleManualSelectionCommand}"
+                                           Appearance="Secondary"
+                                           Padding="10,4">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="Settings24" FontSize="13" Margin="0,0,6,0" />
+                                        <TextBlock Text="{loc:Loc DriverFinder_ManualToggle}" FontSize="12" />
+                                    </StackPanel>
+                                </ui:Button>
+
+                                <ui:ProgressRing IsIndeterminate="True"
+                                                 Width="14"
+                                                 Height="14"
+                                                 Margin="10,0,0,0"
+                                                 Visibility="{Binding IsLoadingManualCatalog, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
+
+                            <!-- Collapsible Manual GPU Selection Fallback -->
+                            <Border CornerRadius="6"
+                                    Padding="12,10"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderBrush="{DynamicResource NvBorderBrush}"
+                                    BorderThickness="1"
+                                    Visibility="{Binding IsManualSelectionExpanded, Converter={StaticResource BoolToVis}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="{loc:Loc DriverFinder_ManualSeriesLabel}"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource NvTextMutedBrush}"
+                                                   Margin="0,0,0,4" />
+                                        <ComboBox ItemsSource="{Binding ManualSeriesOptions}"
+                                                  DisplayMemberPath="Name"
+                                                  SelectedItem="{Binding SelectedManualSeries, Mode=TwoWay}" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="{loc:Loc DriverFinder_ManualProductLabel}"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource NvTextMutedBrush}"
+                                                   Margin="0,0,0,4" />
+                                        <ComboBox ItemsSource="{Binding ManualProductOptions}"
+                                                  DisplayMemberPath="Name"
+                                                  SelectedItem="{Binding SelectedManualProduct, Mode=TwoWay}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Lookup Error / Attention Banner -->
+                            <Border CornerRadius="6"
+                                    Padding="12,9"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderBrush="{DynamicResource NvStatusWarnBrush}"
+                                    BorderThickness="1"
+                                    Visibility="{Binding HasDriverLookupError, Converter={StaticResource BoolToVis}}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Warning24" FontSize="15" Foreground="{DynamicResource NvStatusWarnBrush}" Margin="0,0,8,0" />
+                                    <TextBlock Text="{Binding DriverFinderStatusMessage}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Verified Official Lookup Result Strip -->
+                            <Border CornerRadius="6"
+                                    Padding="14,12"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderBrush="{DynamicResource NvBorderBrush}"
+                                    BorderThickness="1"
+                                    Visibility="{Binding HasDriverLookupResult, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                                <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                    <Ellipse.Style>
+                                                        <Style TargetType="Ellipse">
+                                                            <Setter Property="Fill" Value="{DynamicResource NvStatusInfoBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsDriverUpToDate}" Value="True">
+                                                                    <Setter Property="Fill" Value="{DynamicResource NvStatusOkBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsDriverUpdateAvailable}" Value="True">
+                                                                    <Setter Property="Fill" Value="{DynamicResource NvAccentBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Ellipse.Style>
+                                                </Ellipse>
+                                                <TextBlock Text="{Binding DriverLookupComparisonText}" FontSize="13" FontWeight="SemiBold" />
+                                            </StackPanel>
+
+                                            <WrapPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{loc:Loc DriverFinder_VersionLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,5,3" />
+                                                <TextBlock Text="{Binding DriverLookupVersionDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="12" FontWeight="Bold" Margin="0,0,14,3" />
+
+                                                <TextBlock Text="{loc:Loc DriverFinder_DateLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,5,3" />
+                                                <TextBlock Text="{Binding DriverLookupDateDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="12" Margin="0,0,14,3" />
+
+                                                <TextBlock Text="{loc:Loc DriverFinder_SizeLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,5,3" />
+                                                <TextBlock Text="{Binding DriverLookupSizeDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="12" Margin="0,0,14,3" />
+
+                                                <TextBlock Text="{Binding DriverLookupBadgesDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" Foreground="{DynamicResource NvAccentBrush}" Margin="0,0,14,3" />
+
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                    <ui:SymbolIcon Symbol="ShieldCheckmark24" FontSize="13" Foreground="{DynamicResource NvStatusOkBrush}" Margin="0,0,4,0" />
+                                                    <TextBlock Text="{Binding DriverLookupHostDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" Foreground="{DynamicResource NvStatusOkBrush}" />
+                                                </StackPanel>
+                                            </WrapPanel>
+                                        </StackPanel>
+
+                                        <ui:Button Grid.Column="1"
+                                                   Command="{Binding OpenDriverReleaseNotesCommand}"
+                                                   Appearance="Secondary"
+                                                   Padding="10,5"
+                                                   VerticalAlignment="Top"
+                                                   Visibility="{Binding HasReleaseNotesUrl, Converter={StaticResource BoolToVis}}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="DocumentText24" FontSize="13" Margin="0,0,6,0" />
+                                                <TextBlock Text="{loc:Loc DriverFinder_ReleaseNotesButton}" FontSize="12" />
+                                            </StackPanel>
+                                        </ui:Button>
+                                    </Grid>
+
+                                    <!-- Download Progress Bar -->
+                                    <StackPanel Margin="0,0,0,10"
+                                                Visibility="{Binding IsDownloadingDriver, Converter={StaticResource BoolToVis}}">
+                                        <ProgressBar Style="{StaticResource NvMeterBarStyle}"
+                                                     Value="{Binding DownloadProgressPercent, Mode=OneWay}"
+                                                     Margin="0,0,0,5" />
+                                        <TextBlock Text="{Binding DownloadProgressText}"
+                                                   FontFamily="{StaticResource NvMonoFont}"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource NvTextMutedBrush}" />
+                                    </StackPanel>
+
+                                    <!-- Download & Analyze Action Row -->
+                                    <WrapPanel>
+                                        <ui:Button Command="{Binding DownloadLatestDriverCommand}"
+                                                   IsEnabled="{Binding IsDownloadingDriver, Converter={StaticResource InverseBool}}"
+                                                   Foreground="#FFFFFF"
+                                                   Margin="0,0,8,4">
+                                            <ui:Button.Style>
+                                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                                    <Setter Property="Background" Value="#059669" />
+                                                    <Setter Property="MouseOverBackground" Value="#047857" />
+                                                    <Setter Property="BorderBrush" Value="#047857" />
+                                                    <Setter Property="Foreground" Value="#FFFFFF" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsLiveMode}" Value="True">
+                                                            <Setter Property="Background" Value="#2F7D00" />
+                                                            <Setter Property="MouseOverBackground" Value="#276A00" />
+                                                            <Setter Property="BorderBrush" Value="#256500" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ui:Button.Style>
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="14" Margin="0,0,6,0" Foreground="#FFFFFF" />
+                                                <TextBlock Text="{Binding DownloadDriverButtonText}" Foreground="#FFFFFF" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </ui:Button>
+
+                                        <ui:Button Command="{Binding CancelDriverDownloadCommand}"
+                                                   Appearance="Secondary"
+                                                   Margin="0,0,8,4"
+                                                   Visibility="{Binding IsDownloadingDriver, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="{loc:Loc DriverFinder_CancelButton}" />
+                                        </ui:Button>
+
+                                        <ui:Button Command="{Binding InspectInstallerCommand}"
+                                                   Appearance="Secondary"
+                                                   Margin="0,0,8,4"
+                                                   Visibility="{Binding ShowAnalyzeDownloadedInstallerButton, Converter={StaticResource BoolToVis}}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="Box24" FontSize="14" Margin="0,0,6,0" />
+                                                <TextBlock Text="{loc:Loc DriverFinder_AnalyzeStripButton}" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </ui:Button>
+
+                                        <ui:Button Command="{Binding OpenDownloadsFolderCommand}"
+                                                   Appearance="Secondary"
+                                                   Margin="0,0,0,4">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="FolderOpen24" FontSize="14" Margin="0,0,6,0" />
+                                                <TextBlock Text="{loc:Loc DriverFinder_OpenDownloadsButton}" />
+                                            </StackPanel>
+                                        </ui:Button>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Download Status Banner -->
+                            <Border CornerRadius="6"
+                                    Padding="12,9"
+                                    Margin="0,10,0,0"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderThickness="1"
+                                    Visibility="{Binding HasDownloadStatusMessage, Converter={StaticResource BoolToVis}}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource NvStatusOkBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDownloadStatusError}" Value="True">
+                                                <Setter Property="BorderBrush" Value="{DynamicResource NvStatusErrorBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding DownloadStatusMessage}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
+                    </ui:Card>
+
                     <ui:Card Margin="0,0,0,14">
                         <StackPanel>
                             <TextBlock Text="{loc:Loc Stripper_Title}" FontSize="16" FontWeight="SemiBold" />

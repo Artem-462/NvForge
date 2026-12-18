@@ -110,6 +110,10 @@
                     BorderThickness="1"
                     ClipToBounds="True">
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="4" />
                         <ColumnDefinition Width="*" />
@@ -117,7 +121,7 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Left Status Accent Bar -->
-                    <Border Grid.Column="0">
+                    <Border Grid.Column="0" Grid.Row="0" Grid.RowSpan="2">
                         <Border.Style>
                             <Style TargetType="Border">
                                 <Setter Property="Background" Value="{DynamicResource NvStatusOkBrush}" />
@@ -130,7 +134,7 @@
                         </Border.Style>
                     </Border>
 
-                    <StackPanel Grid.Column="1" Margin="18,14,16,14">
+                    <StackPanel Grid.Row="0" Grid.Column="1" Margin="18,14,16,14">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                             <TextBlock Text="{loc:Loc Advisor_Header}"
                                        FontSize="11.5"
@@ -188,7 +192,8 @@
                                    TextWrapping="Wrap" />
                     </StackPanel>
 
-                    <Border Grid.Column="2"
+                    <Border Grid.Row="0"
+                            Grid.Column="2"
                             CornerRadius="6"
                             Padding="14,10"
                             Margin="0,14,18,14"
@@ -219,6 +224,91 @@
                                 </TextBlock.Style>
                             </TextBlock>
                         </StackPanel>
+                    </Border>
+
+                    <!-- Inline Manual NVIDIA Update Check Strip -->
+                    <Border Grid.Row="1"
+                            Grid.Column="1"
+                            Grid.ColumnSpan="2"
+                            Background="{DynamicResource NvCardInsetBrush}"
+                            BorderBrush="{DynamicResource NvBorderSubtleBrush}"
+                            BorderThickness="0,1,0,0"
+                            Padding="18,9,18,9">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <ui:ProgressRing IsIndeterminate="True"
+                                                 Width="14"
+                                                 Height="14"
+                                                 Margin="0,0,8,0"
+                                                 Visibility="{Binding IsCheckingUpdates, Converter={StaticResource BoolToVis}}" />
+                                <Ellipse Width="7"
+                                         Height="7"
+                                         Margin="0,0,8,0"
+                                         VerticalAlignment="Center"
+                                         Visibility="{Binding IsCheckingUpdates, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource NvTextMutedBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsDriverUpToDate}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource NvStatusOkBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsUpdateAvailable}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource NvAccentBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsUpdateCheckWarning}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource NvStatusWarnBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="{Binding DashboardUpdateStatusText}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource NvTextMutedBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasUpdateCheckResult}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:Button Command="{Binding OpenDriverFinderInStudioCommand}"
+                                           Appearance="Secondary"
+                                           Padding="10,5"
+                                           Margin="0,0,8,0"
+                                           Visibility="{Binding ShowOpenInDriverStudioLink, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="Wrench24" FontSize="13" Margin="0,0,6,0" />
+                                        <TextBlock Text="{loc:Loc Dashboard_OpenInDriverStudioButton}" FontSize="12" />
+                                    </StackPanel>
+                                </ui:Button>
+
+                                <ui:Button Command="{Binding CheckNvidiaUpdatesCommand}"
+                                           IsEnabled="{Binding IsCheckingUpdates, Converter={StaticResource InverseBool}}"
+                                           Appearance="Secondary"
+                                           Padding="10,5">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="13" Margin="0,0,6,0" />
+                                        <TextBlock Text="{loc:Loc Dashboard_CheckNvidiaUpdatesButton}" FontSize="12" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </ui:Button>
+                            </StackPanel>
+                        </Grid>
                     </Border>
                 </Grid>
             </Border>
