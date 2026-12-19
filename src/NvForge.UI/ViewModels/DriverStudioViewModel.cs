@@ -44,6 +44,11 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     private CancellationTokenSource? _lookupCts;
     private CancellationTokenSource? _manualProductsCts;
     private CancellationTokenSource? _downloadCts;
+    private bool _suppressSeriesChangedProductLoad;
+    private string? _downloadStatusKey;
+    private object[] _downloadStatusArgs = [];
+    private string? _driverFinderStatusKey;
+    private object[] _driverFinderStatusArgs = [];
     private bool _disposed;
 
     public event EventHandler? DriverLookupStateChanged;
@@ -285,6 +290,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
         CurrentBootMode = _bootModeProvider.GetBootMode();
         IsAdministrator = _privilegeChecker.IsAdministrator();
+        _localization.LanguageChanged += OnLocalizationLanguageChanged;
         RefreshSevenZipDetection();
         RefreshWuPolicyStatus();
     }
@@ -952,8 +958,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
         IsCheckingDriverUpdates = true;
         HasDriverLookupError = false;
-        DriverFinderStatusMessage = string.Empty;
-        HasDownloadStatusMessage = false;
+        ClearDriverFinderStatus();
+        ClearDownloadStatus();
         HasDownloadedInstallerReady = false;
         DownloadedInstallerPath = string.Empty;
         RaiseDriverLookupStateChanged();
@@ -983,25 +989,41 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
                 HasDriverLookupError = true;
                 if (result.RequiresManualSelection)
                 {
-                    DriverFinderStatusMessage = _localization.GetString("DriverFinder_ErrorAutoMatchFailed");
+                    SetDriverFinderStatus("DriverFinder_ErrorAutoMatchFailed");
                     IsManualSelectionExpanded = true;
-                    await EnsureManualSeriesLoadedAsync(result.MatchedSeriesId, ct);
+                    await EnsureManualSeriesLoadedAsync(result.MatchedSeriesId, result.MatchedProductId, ct);
                 }
                 else if (result.NoDriverFoundForChannel)
                 {
-                    DriverFinderStatusMessage = SelectedDriverChannel == NvidiaDriverChannel.Studio
-                        ? _localization.GetString("DriverFinder_ErrorNoStudioForGpu")
-                        : _localization.GetString("DriverFinder_ErrorNoDriverFound");
+                    SetDriverFinderStatus(SelectedDriverChannel == NvidiaDriverChannel.Studio
+                        ? "DriverFinder_ErrorNoStudioForGpu"
+                        : "DriverFinder_ErrorNoDriverFound");
                 }
                 else
                 {
-                    DriverFinderStatusMessage = result.ErrorCode switch
+                    switch (result.ErrorCode)
                     {
-                        "Timeout" => _localization.GetString("DriverFinder_ErrorTimeout"),
-                        "Offline" => _localization.GetString("DriverFinder_ErrorOffline"),
-                        "SecurityRejected" => _localization.GetString("DriverFinder_ErrorSecurityRejected"),
-                        _ => result.ErrorMessage ?? _localization.GetString("DriverFinder_ErrorLookupFailed")
-                    };
+                        case "Timeout":
+                            SetDriverFinderStatus("DriverFinder_ErrorTimeout");
+                            break;
+                        case "Offline":
+                            SetDriverFinderStatus("DriverFinder_ErrorOffline");
+                            break;
+                        case "SecurityRejected":
+                            SetDriverFinderStatus("DriverFinder_ErrorSecurityRejected");
+                            break;
+                        default:
+                            if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
+                            {
+                                SetDriverFinderRawStatus(result.ErrorMessage);
+                            }
+                            else
+                            {
+                                SetDriverFinderStatus("DriverFinder_ErrorLookupFailed");
+                            }
+
+                            break;
+                    }
                 }
 
                 return;
@@ -1014,9 +1036,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
                 SelectedInstallerPath = existingInstaller;
                 DownloadedInstallerPath = existingInstaller;
                 HasDownloadedInstallerReady = true;
-                DownloadStatusMessage = _localization.Format("DriverFinder_AlreadyDownloaded", existingInstaller);
-                HasDownloadStatusMessage = true;
-                IsDownloadStatusError = false;
+                SetDownloadStatus("DriverFinder_AlreadyDownloaded", isError: false, existingInstaller);
             }
         }
         catch (OperationCanceledException)
@@ -1026,7 +1046,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         catch (Exception ex)
         {
             HasDriverLookupError = true;
-            DriverFinderStatusMessage = ex.Message;
+            SetDriverFinderRawStatus(ex.Message);
             _logger.LogError("DriverCatalog", $"[ERROR] Driver lookup failed: {ex.Message}");
         }
         finally
@@ -1040,9 +1060,12 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     private async Task ToggleManualSelectionAsync()
     {
         IsManualSelectionExpanded = !IsManualSelectionExpanded;
-        if (IsManualSelectionExpanded && ManualSeriesOptions.Count == 0)
+        if (IsManualSelectionExpanded && (ManualSeriesOptions.Count == 0 || SelectedManualSeries is null))
         {
-            await EnsureManualSeriesLoadedAsync(LatestDriverLookup?.MatchedSeriesId, CancellationToken.None);
+            await EnsureManualSeriesLoadedAsync(
+                LatestDriverLookup?.MatchedSeriesId,
+                LatestDriverLookup?.MatchedProductId,
+                CancellationToken.None);
         }
 
         RaiseDriverLookupStateChanged();
@@ -1050,6 +1073,11 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
     partial void OnSelectedManualSeriesChanged(NvidiaCatalogEntry? value)
     {
+        if (_suppressSeriesChangedProductLoad)
+        {
+            return;
+        }
+
         _manualProductsCts?.Cancel();
         _manualProductsCts?.Dispose();
         _manualProductsCts = null;
@@ -1063,7 +1091,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         }
 
         _manualProductsCts = new CancellationTokenSource();
-        _ = LoadManualProductsAsync(value.Id, _manualProductsCts.Token);
+        _ = LoadManualProductsAsync(value.Id, preferredProductId: null, _manualProductsCts.Token);
     }
 
     [RelayCommand]
@@ -1101,8 +1129,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         IsDownloadingDriver = true;
         DownloadProgressPercent = 0;
         DownloadProgressText = string.Empty;
-        HasDownloadStatusMessage = false;
-        IsDownloadStatusError = false;
+        ClearDownloadStatus();
         OnPropertyChanged(nameof(ShowAnalyzeDownloadedInstallerButton));
 
         try
@@ -1131,53 +1158,43 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
             if (result.BlockedBySecurity)
             {
-                DownloadStatusMessage = _localization.Format("DriverFinder_DownloadSecurityBlocked", result.ErrorMessage ?? string.Empty);
-                HasDownloadStatusMessage = true;
-                IsDownloadStatusError = true;
+                SetDownloadStatus("DriverFinder_DownloadSecurityBlocked", isError: true, result.ErrorMessage ?? string.Empty);
                 return;
             }
 
             if (result.WasCancelled)
             {
-                DownloadStatusMessage = _localization.GetString("DriverFinder_DownloadCancelled");
-                HasDownloadStatusMessage = true;
-                IsDownloadStatusError = false;
+                SetDownloadStatus("DriverFinder_DownloadCancelled", isError: false);
                 return;
             }
 
             if (!result.Succeeded)
             {
-                DownloadStatusMessage = _localization.Format("DriverFinder_DownloadFailed", result.ErrorMessage ?? string.Empty);
-                HasDownloadStatusMessage = true;
-                IsDownloadStatusError = true;
+                SetDownloadStatus("DriverFinder_DownloadFailed", isError: true, result.ErrorMessage ?? string.Empty);
                 return;
             }
 
             if (result.WasDryRun)
             {
-                DownloadStatusMessage = _localization.Format(
+                SetDownloadStatus(
                     "DriverFinder_DownloadDryRunComplete",
+                    isError: false,
                     result.DownloadUrl,
                     result.TargetFilePath);
-                HasDownloadStatusMessage = true;
-                IsDownloadStatusError = false;
                 return;
             }
 
             SelectedInstallerPath = result.TargetFilePath;
             DownloadedInstallerPath = result.TargetFilePath;
             HasDownloadedInstallerReady = true;
-            DownloadStatusMessage = result.AlreadyExisted
-                ? _localization.Format("DriverFinder_AlreadyDownloaded", result.TargetFilePath)
-                : _localization.Format("DriverFinder_DownloadComplete", result.TargetFilePath);
-            HasDownloadStatusMessage = true;
-            IsDownloadStatusError = false;
+            SetDownloadStatus(
+                result.AlreadyExisted ? "DriverFinder_AlreadyDownloaded" : "DriverFinder_DownloadComplete",
+                isError: false,
+                result.TargetFilePath);
         }
         catch (Exception ex)
         {
-            DownloadStatusMessage = _localization.Format("DriverFinder_DownloadFailed", ex.Message);
-            HasDownloadStatusMessage = true;
-            IsDownloadStatusError = true;
+            SetDownloadStatus("DriverFinder_DownloadFailed", isError: true, ex.Message);
             _logger.LogError("DriverDownload", $"[ERROR] Unexpected download failure: {ex.Message}");
         }
         finally
@@ -1199,9 +1216,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         string dir = _downloadService.GetDefaultDownloadsDirectory();
         if (!Directory.Exists(dir))
         {
-            DownloadStatusMessage = _localization.Format("DriverFinder_DownloadsFolderMissing", dir);
-            HasDownloadStatusMessage = true;
-            IsDownloadStatusError = false;
+            SetDownloadStatus("DriverFinder_DownloadsFolderMissing", isError: false, dir);
             return;
         }
 
@@ -1340,6 +1355,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         {
             target.RefreshLocalizedName();
         }
+
+        RefreshStatusBanners();
     }
 
     public void Dispose()
@@ -1350,6 +1367,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         }
 
         _disposed = true;
+        _localization.LanguageChanged -= OnLocalizationLanguageChanged;
         _lookupCts?.Cancel();
         _lookupCts?.Dispose();
         _manualProductsCts?.Cancel();
@@ -1358,7 +1376,75 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         _downloadCts?.Dispose();
     }
 
-    private async Task EnsureManualSeriesLoadedAsync(int? preferredSeriesId, CancellationToken cancellationToken)
+    private void OnLocalizationLanguageChanged(object? sender, EventArgs e)
+    {
+        RefreshLocalizedTexts();
+    }
+
+    private void SetDownloadStatus(string key, bool isError, params object[] args)
+    {
+        _downloadStatusKey = key;
+        _downloadStatusArgs = args;
+        DownloadStatusMessage = args.Length > 0
+            ? _localization.Format(key, args)
+            : _localization.GetString(key);
+        HasDownloadStatusMessage = true;
+        IsDownloadStatusError = isError;
+    }
+
+    private void ClearDownloadStatus()
+    {
+        _downloadStatusKey = null;
+        _downloadStatusArgs = [];
+        DownloadStatusMessage = string.Empty;
+        HasDownloadStatusMessage = false;
+        IsDownloadStatusError = false;
+    }
+
+    private void SetDriverFinderStatus(string key, params object[] args)
+    {
+        _driverFinderStatusKey = key;
+        _driverFinderStatusArgs = args;
+        DriverFinderStatusMessage = args.Length > 0
+            ? _localization.Format(key, args)
+            : _localization.GetString(key);
+    }
+
+    private void SetDriverFinderRawStatus(string message)
+    {
+        _driverFinderStatusKey = null;
+        _driverFinderStatusArgs = [];
+        DriverFinderStatusMessage = message;
+    }
+
+    private void ClearDriverFinderStatus()
+    {
+        _driverFinderStatusKey = null;
+        _driverFinderStatusArgs = [];
+        DriverFinderStatusMessage = string.Empty;
+    }
+
+    private void RefreshStatusBanners()
+    {
+        if (HasDownloadStatusMessage && !string.IsNullOrWhiteSpace(_downloadStatusKey))
+        {
+            DownloadStatusMessage = _downloadStatusArgs.Length > 0
+                ? _localization.Format(_downloadStatusKey, _downloadStatusArgs)
+                : _localization.GetString(_downloadStatusKey);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_driverFinderStatusKey))
+        {
+            DriverFinderStatusMessage = _driverFinderStatusArgs.Length > 0
+                ? _localization.Format(_driverFinderStatusKey, _driverFinderStatusArgs)
+                : _localization.GetString(_driverFinderStatusKey);
+        }
+    }
+
+    private async Task EnsureManualSeriesLoadedAsync(
+        int? preferredSeriesId,
+        int? preferredProductId,
+        CancellationToken cancellationToken)
     {
         if (ManualSeriesOptions.Count == 0)
         {
@@ -1389,17 +1475,42 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             }
         }
 
-        if (preferredSeriesId is > 0 && SelectedManualSeries is null)
+        if (SelectedManualSeries is null && ManualSeriesOptions.Count > 0)
         {
-            NvidiaCatalogEntry? match = ManualSeriesOptions.FirstOrDefault(s => s.Id == preferredSeriesId.Value);
+            NvidiaCatalogEntry? match = preferredSeriesId is > 0
+                ? ManualSeriesOptions.FirstOrDefault(s => s.Id == preferredSeriesId.Value)
+                : null;
+
+            if (match is null && _detectedGpu is { IsDetected: true, IsNvidia: true })
+            {
+                match = NvidiaCatalogMatcher.MatchSeries(_detectedGpu.Name, ManualSeriesOptions);
+            }
+
             if (match is not null)
             {
-                SelectedManualSeries = match;
+                _manualProductsCts?.Cancel();
+                _manualProductsCts?.Dispose();
+                _manualProductsCts = null;
+
+                _suppressSeriesChangedProductLoad = true;
+                try
+                {
+                    SelectedManualSeries = match;
+                }
+                finally
+                {
+                    _suppressSeriesChangedProductLoad = false;
+                }
+
+                await LoadManualProductsAsync(match.Id, preferredProductId, cancellationToken);
             }
         }
     }
 
-    private async Task LoadManualProductsAsync(int seriesId, CancellationToken cancellationToken)
+    private async Task LoadManualProductsAsync(
+        int seriesId,
+        int? preferredProductId,
+        CancellationToken cancellationToken)
     {
         IsLoadingManualCatalog = true;
         try
@@ -1420,7 +1531,26 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
             if (ManualProductOptions.Count > 0)
             {
-                SelectedManualProduct = ManualProductOptions[0];
+                NvidiaCatalogEntry? matchedProduct = null;
+
+                if (preferredProductId is > 0)
+                {
+                    matchedProduct = ManualProductOptions.FirstOrDefault(p => p.Id == preferredProductId.Value);
+                }
+
+                if (matchedProduct is null &&
+                    LatestDriverLookup?.MatchedSeriesId == seriesId &&
+                    LatestDriverLookup.MatchedProductId is > 0)
+                {
+                    matchedProduct = ManualProductOptions.FirstOrDefault(p => p.Id == LatestDriverLookup.MatchedProductId.Value);
+                }
+
+                if (matchedProduct is null && _detectedGpu is { IsDetected: true, IsNvidia: true })
+                {
+                    matchedProduct = NvidiaCatalogMatcher.MatchProduct(_detectedGpu.Name, ManualProductOptions);
+                }
+
+                SelectedManualProduct = matchedProduct ?? ManualProductOptions[0];
             }
         }
         catch (OperationCanceledException)

@@ -11,6 +11,12 @@ using NvForge.Core.Logging;
 
 namespace NvForge.UI.ViewModels;
 
+public enum ExperimentalLabTab
+{
+    GpuHealth = 0,
+    AbTweakVerifier = 1
+}
+
 public sealed partial class ThrottlePillDisplayItem : ObservableObject
 {
     private readonly ILocalizationService _localization;
@@ -58,6 +64,14 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
     private bool _isViewActive;
     private bool _isSampling;
     private bool _disposed;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsGpuHealthTab))]
+    [NotifyPropertyChangedFor(nameof(IsAbVerifierTab))]
+    private ExperimentalLabTab _activeTab = ExperimentalLabTab.GpuHealth;
+
+    [ObservableProperty]
+    private bool _isDryRunMode = true;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PauseResumeButtonText))]
@@ -155,13 +169,17 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
 
     public ExperimentalLabViewModel(
         NvmlTelemetryService telemetryService,
+        BenchmarkVerifierViewModel benchmarkVerifier,
         ILocalizationService localization,
         IDiagnosticLogger logger,
         Dispatcher? dispatcher = null)
     {
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
+        BenchmarkVerifier = benchmarkVerifier ?? throw new ArgumentNullException(nameof(benchmarkVerifier));
         _localization = localization ?? throw new ArgumentNullException(nameof(localization));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+
+        BenchmarkVerifier.IsDryRunMode = IsDryRunMode;
 
         Dispatcher targetDispatcher = dispatcher ?? Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
         _pollTimer = new DispatcherTimer(DispatcherPriority.Background, targetDispatcher)
@@ -171,7 +189,11 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         _pollTimer.Tick += OnPollTimerTick;
     }
 
+    public BenchmarkVerifierViewModel BenchmarkVerifier { get; }
     public ObservableCollection<ThrottlePillDisplayItem> ThrottlePills { get; } = [];
+
+    public bool IsGpuHealthTab => ActiveTab == ExperimentalLabTab.GpuHealth;
+    public bool IsAbVerifierTab => ActiveTab == ExperimentalLabTab.AbTweakVerifier;
 
     public bool IsNvmlUnavailable => !IsNvmlAvailable;
     public bool IsPcieHealthy => PcieHealthStatus == PcieLinkHealthStatus.Healthy;
@@ -221,6 +243,22 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         RebuildSparklines();
     }
 
+    partial void OnActiveTabChanged(ExperimentalLabTab value)
+    {
+        UpdatePollingTimerState();
+    }
+
+    partial void OnIsDryRunModeChanged(bool value)
+    {
+        BenchmarkVerifier.IsDryRunMode = value;
+    }
+
+    [RelayCommand]
+    private void SelectTab(ExperimentalLabTab tab)
+    {
+        ActiveTab = tab;
+    }
+
     public void SetViewActive(bool isActive)
     {
         if (_disposed)
@@ -229,25 +267,24 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         }
 
         _isViewActive = isActive;
-        if (isActive && !IsPaused)
-        {
-            _ = SampleOnceAsync();
-            if (!_pollTimer.IsEnabled)
-            {
-                _pollTimer.Start();
-            }
-        }
-        else if (_pollTimer.IsEnabled)
-        {
-            _pollTimer.Stop();
-        }
+        UpdatePollingTimerState();
     }
 
     [RelayCommand]
     private void TogglePause()
     {
         IsPaused = !IsPaused;
-        if (_isViewActive && !IsPaused)
+        UpdatePollingTimerState();
+    }
+
+    private void UpdatePollingTimerState()
+    {
+        bool shouldPoll = !_disposed &&
+                          _isViewActive &&
+                          ActiveTab == ExperimentalLabTab.GpuHealth &&
+                          !IsPaused;
+
+        if (shouldPoll)
         {
             _ = SampleOnceAsync();
             if (!_pollTimer.IsEnabled)
@@ -280,6 +317,7 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         }
 
         UpdateSparklineLabels();
+        BenchmarkVerifier.RefreshLocalizedTexts();
     }
 
     public void Dispose()
@@ -293,11 +331,12 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         _pollTimer.Stop();
         _pollTimer.Tick -= OnPollTimerTick;
         _telemetryService.Dispose();
+        BenchmarkVerifier.Dispose();
     }
 
     private void OnPollTimerTick(object? sender, EventArgs e)
     {
-        if (!_isViewActive || IsPaused || _disposed)
+        if (!_isViewActive || ActiveTab != ExperimentalLabTab.GpuHealth || IsPaused || _disposed)
         {
             return;
         }

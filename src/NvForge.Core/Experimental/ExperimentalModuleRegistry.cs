@@ -4,7 +4,8 @@ public sealed class ExperimentalModuleRegistry
 {
     public IReadOnlyList<IExperimentalModule> Modules { get; } =
     [
-        new NvmlHealthProbeModule()
+        new NvmlHealthProbeModule(),
+        new PresentMonVerifierModule()
     ];
 
     public IReadOnlyList<IExperimentalModule> ActiveModules =>

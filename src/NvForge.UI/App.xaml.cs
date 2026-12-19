@@ -5,6 +5,7 @@ using System.Windows;
 using NvForge.Core;
 using NvForge.Core.DriverCatalog;
 using NvForge.Core.Experimental;
+using NvForge.Core.Experimental.Benchmarking;
 using NvForge.Core.Infrastructure;
 using NvForge.Core.Localization;
 using NvForge.Core.Logging;
@@ -101,6 +102,13 @@ public partial class App : Application
             _logger);
 
         var nvmlTelemetryService = new NvmlTelemetryService(nvmlClient);
+        var presentMonCsvParser = new PresentMonCsvParser(_logger);
+        var presentMonCaptureService = new PresentMonCaptureService(
+            commandRunner,
+            fileSystem,
+            privilegeChecker,
+            envProvider,
+            _logger);
 
         _catalogHttpClient = new HttpClient(new SocketsHttpHandler
         {
@@ -143,8 +151,18 @@ public partial class App : Application
             localization,
             _logger);
 
+        var benchmarkVerifierVm = new BenchmarkVerifierViewModel(
+            presentMonCsvParser,
+            presentMonCaptureService,
+            settingsService,
+            shellLauncher,
+            privilegeChecker,
+            localization,
+            _logger);
+
         var experimentalLabVm = new ExperimentalLabViewModel(
             nvmlTelemetryService,
+            benchmarkVerifierVm,
             localization,
             _logger,
             Dispatcher);

@@ -1,6 +1,6 @@
 # NvForge
 
-Open-source Windows desktop utility for NVIDIA GPU diagnostics, driver cleanup, driver installer stripping, shader cache maintenance, reversible system/driver tweaks, and read-only NVML telemetry.
+Open-source Windows desktop utility for NVIDIA GPU diagnostics, official driver lookup/download, driver cleanup and installer stripping, shader cache maintenance, reversible system/driver tweaks, read-only NVML telemetry, and PresentMon A/B tweak verification.
 
 Runs unprivileged (`asInvoker`) with **Dry-Run Mode** enabled by default on startup. Live mutations enforce strict NVIDIA-only allowlists, save local JSON backups before modifying settings, and log every action in-app.
 
@@ -12,11 +12,17 @@ Runs unprivileged (`asInvoker`) with **Dry-Run Mode** enabled by default on star
 ### Driver Studio
 ![NvForge Driver Studio](docs/screenshots/driver_studio.png)
 
+### Official NVIDIA Driver Finder
+![NvForge Official Driver Finder](docs/screenshots/driver_finder.png)
+
 ### Safe Tweaks & NVAPI DRS
 ![NvForge Safe Tweaks](docs/screenshots/safe_tweaks.png)
 
 ### Experimental Lab (Opt-In NVML Monitor)
 ![NvForge Experimental Lab](docs/screenshots/experimental_lab.png)
+
+### PresentMon A/B Tweak Verifier
+![NvForge PresentMon A/B Tweak Verifier](docs/screenshots/ab_tweak_verifier.png)
 
 ## Features
 
@@ -28,6 +34,7 @@ Runs unprivileged (`asInvoker`) with **Dry-Run Mode** enabled by default on star
   - Live activity log viewer with plain-text clipboard export.
 
 - **Driver Studio**
+  - **Official NVIDIA Driver Finder & Downloader:** Manual-only lookup against official NVIDIA catalog endpoints with a strict HTTPS host allowlist, streaming `.part` download with cancellation support, and automatic handoff to Clean Driver Installer.
   - **NvPurge:** Open-source NVIDIA driver uninstaller using language-independent WMI `Win32_PnPSignedDriver` queries and strict allowlists for packages, services, scheduled tasks, folders, and registry roots. Enforces a Safe Mode guard (with `msconfig` / `bcdedit` helpers), creates a System Restore Point, saves a JSON snapshot, and pauses/restores Windows Update automatic driver installation (`SearchOrderConfig`).
   - **Clean Driver Installer:** Extracts an official NVIDIA `.exe` installer via `7z.exe` / `7za.exe`, keeps `Display.Driver` + `NVI2` and chosen optional components, strips telemetry/bloat, and sanitizes `setup.cfg`.
   - **Shader & Cache Cleaner:** Scans and cleans `%LOCALAPPDATA%\NVIDIA\DXCache`, `GLCache`, `NV_Cache`, optional `D3DSCache`, and `C:\NVIDIA` while skipping locked files.
@@ -40,6 +47,7 @@ Runs unprivileged (`asInvoker`) with **Dry-Run Mode** enabled by default on star
 - **Experimental Lab (Opt-In)**
   - Disabled by default; enabled from **About -> Experimental Lab** (`%LOCALAPPDATA%\NvForge\settings.json`).
   - Strictly read-only `nvml.dll` monitor polling at `1000 ms` only while the view is active: GPU load/memory/power bars, 60-second temperature and power sparklines, PCIe link health check (distinguishing ASPM idle drops from lane-width bottlenecks), and 64-bit throttle reason decoding.
+  - **PresentMon A/B Tweak Verifier:** Offline Intel PresentMon v1/v2 CSV import and optional user-supplied Intel PresentMon CLI capture; computes `1000/Mean(ms)` Avg FPS, `P99` / `P99.9` lows, and stutter count with a +/-3% margin-of-error verdict, overlaid frame-time chart, and Markdown report export.
 
 ## Windows SmartScreen
 
@@ -87,16 +95,15 @@ dotnet publish src/NvForge.UI/NvForge.UI.csproj -c Release -r win-x64 --self-con
 NvForge.sln
 ├── .github/workflows/release.yml   # CI build, test, and win-x64 release publish
 ├── src/
-│   ├── NvForge.Core/               # Hardware probes, NvPurge, stripper, cache cleaner, tweaks, NVAPI/NVML
+│   ├── NvForge.Core/               # Hardware probes, driver finder/downloader, NvPurge, stripper, cache cleaner, tweaks, NVAPI/NVML, PresentMon A/B
 │   ├── NvForge.UI/                 # WPF-UI desktop client (asInvoker) and Locales/*.json (EN/RU/UK)
-│   └── NvForge.Tests/              # xUnit safety, allowlist, rollback, NVML, and localization tests
+│   └── NvForge.Tests/              # xUnit safety, allowlist, rollback, driver catalog, NVML, PresentMon, and localization tests
 ├── LICENSE
 └── README.md
 ```
 
 ## Roadmap
 
-- PresentMon ETW A/B frame-time and latency comparison for tweak verification
 - Guided V/F curve undervolt watchdog with automatic stability fallback
 - Code-signed release binaries
 

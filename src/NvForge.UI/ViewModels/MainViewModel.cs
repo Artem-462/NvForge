@@ -84,6 +84,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _currentLanguage = _localization.CurrentLanguage;
         DriverStudio.IsDryRunMode = IsDryRunMode;
         SafeTweaks.IsDryRunMode = IsDryRunMode;
+        ExperimentalLab.IsDryRunMode = IsDryRunMode;
 
         AppSettings loadedSettings = _settingsService.Load();
         _isExperimentalLabEnabled = loadedSettings.EnableExperimentalLab;
@@ -319,6 +320,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         DriverStudio.IsDryRunMode = value;
         SafeTweaks.IsDryRunMode = value;
+        ExperimentalLab.IsDryRunMode = value;
         if (value)
         {
             _logger.LogInfo("Safety", "Global safety toggle set to Dry-Run Mode (Safe Preview).");
@@ -331,7 +333,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnIsExperimentalLabEnabledChanged(bool value)
     {
-        _settingsService.Save(new AppSettings
+        AppSettings current = _settingsService.Load();
+        _settingsService.Save(current with
         {
             SchemaVersion = 1,
             EnableExperimentalLab = value

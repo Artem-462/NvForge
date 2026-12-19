@@ -18,4 +18,12 @@ public partial class ExperimentalLabView : UserControl
             vm.UpdateSparklineCanvasSize(e.NewSize.Width, e.NewSize.Height);
         }
     }
+
+    private void OnBenchmarkChartCanvasSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is FrameworkElement element && element.DataContext is BenchmarkVerifierViewModel vm)
+        {
+            vm.UpdateChartCanvasSize(e.NewSize.Width, e.NewSize.Height);
+        }
+    }
 }
