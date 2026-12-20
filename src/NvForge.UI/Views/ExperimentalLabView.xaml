@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:loc="clr-namespace:NvForge.UI.Localization"
-             xmlns:vm="clr-namespace:NvForge.UI.ViewModels">
+             xmlns:vm="clr-namespace:NvForge.UI.ViewModels"
+             xmlns:tuning="clr-namespace:NvForge.Core.Experimental.Tuning;assembly=NvForge.Core">
 
     <Grid DataContext="{Binding ExperimentalLab}">
         <Grid.RowDefinitions>
@@ -15,8 +16,20 @@
         <StackPanel Grid.Row="0" Margin="24,20,24,14">
             <WrapPanel Margin="0,0,0,3" VerticalAlignment="Center">
                 <TextBlock Text="{loc:Loc Lab_Title}" FontSize="22" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
-                <Border CornerRadius="3" Padding="6,2" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                <Border CornerRadius="3" Padding="6,2" Margin="0,0,8,0" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
                     <TextBlock Text="{loc:Loc Badge_Lab}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource NvStatusLabBrush}" />
+                </Border>
+                <Border CornerRadius="4"
+                        Padding="7,2"
+                        Background="{DynamicResource NvCardInsetBrush}"
+                        BorderBrush="{DynamicResource NvStatusOkBrush}"
+                        BorderThickness="1"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsCustomFanCurveActive, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc Tuning_ActiveCurvePill}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource NvStatusOkBrush}" />
+                    </StackPanel>
                 </Border>
             </WrapPanel>
             <TextBlock Text="{loc:Loc Lab_Subtitle}"
@@ -65,6 +78,7 @@
                     <Button Command="{Binding SelectTabCommand}"
                             CommandParameter="{x:Static vm:ExperimentalLabTab.AbTweakVerifier}"
                             Padding="14,7"
+                            Margin="0,0,3,0"
                             BorderThickness="0,0,0,2"
                             Cursor="Hand">
                         <Button.Style>
@@ -88,6 +102,44 @@
                         <StackPanel Orientation="Horizontal">
                             <ui:SymbolIcon Symbol="ShieldCheckmark24" FontSize="15" Margin="0,0,7,0" />
                             <TextBlock Text="{loc:Loc Lab_Tab_AbVerifier}" FontWeight="SemiBold" FontSize="12.5" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Command="{Binding SelectTabCommand}"
+                            CommandParameter="{x:Static vm:ExperimentalLabTab.PowerAndFan}"
+                            Padding="14,7"
+                            BorderThickness="0,0,0,2"
+                            Cursor="Hand">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderBrush" Value="Transparent" />
+                                <Setter Property="Opacity" Value="0.72" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource NvNavHoverBrush}" />
+                                        <Setter Property="Opacity" Value="0.95" />
+                                    </Trigger>
+                                    <DataTrigger Binding="{Binding IsPowerAndFanTab}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource NvCardBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource NvAccentBrush}" />
+                                        <Setter Property="Opacity" Value="1.0" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="6"
+                                     Height="6"
+                                     Fill="{DynamicResource NvStatusOkBrush}"
+                                     Margin="0,0,6,0"
+                                     VerticalAlignment="Center"
+                                     Visibility="{Binding IsCustomFanCurveActive, Converter={StaticResource BoolToVis}}" />
+                            <ui:SymbolIcon Symbol="Gauge24" FontSize="15" Margin="0,0,7,0" />
+                            <TextBlock Text="{loc:Loc Lab_Tab_PowerFan}" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,7,0" />
+                            <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Loc Tuning_AdminTag}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource NvStatusWarnBrush}" />
+                            </Border>
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -618,8 +670,12 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
 
-                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                                            <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
+                                        <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Ellipse Grid.Column="0" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
                                                 <Ellipse.Style>
                                                     <Style TargetType="Ellipse">
                                                         <Setter Property="Fill" Value="{DynamicResource NvTextMutedBrush}" />
@@ -631,13 +687,14 @@
                                                     </Style>
                                                 </Ellipse.Style>
                                             </Ellipse>
-                                            <TextBlock Text="{Binding PresentMonStatusText}"
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding PresentMonStatusText}"
                                                        FontFamily="{StaticResource NvMonoFont}"
                                                        FontSize="11.5"
                                                        TextTrimming="CharacterEllipsis"
-                                                       ToolTip="{Binding PresentMonPath}"
+                                                       ToolTip="{Binding PresentMonStatusText}"
                                                        VerticalAlignment="Center" />
-                                        </StackPanel>
+                                        </Grid>
 
                                         <StackPanel Grid.Column="1" Orientation="Horizontal">
                                             <ui:Button Command="{Binding BrowsePresentMonCommand}"
@@ -1296,6 +1353,629 @@
                                        Visibility="{Binding HasChartData, Converter={StaticResource BoolToVis}}" />
                         </StackPanel>
                     </ui:Card>
+                </StackPanel>
+
+                <!-- ==================== TAB 3: POWER & FAN CONTROL ==================== -->
+                <StackPanel x:Name="PowerFanRoot"
+                            Margin="0,0,14,0"
+                            DataContext="{Binding PowerFanControl}"
+                            Visibility="{Binding DataContext.IsPowerAndFanTab, RelativeSource={RelativeSource AncestorType=Grid}, Converter={StaticResource BoolToVis}}">
+
+                    <!-- Top Hardware Status Strip -->
+                    <ui:Card Margin="0,0,0,12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <WrapPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <!-- Temp -->
+                                <StackPanel Margin="0,0,22,4">
+                                    <TextBlock Text="{loc:Loc Tuning_Strip_Temp}" FontSize="10.5" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                    <TextBlock Text="{Binding GpuTempDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="16" FontWeight="Bold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource NvAccentBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsTempWarm}" Value="True">
+                                                        <Setter Property="Foreground" Value="{DynamicResource NvStatusWarnBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsTempHot}" Value="True">
+                                                        <Setter Property="Foreground" Value="{DynamicResource NvStatusErrorBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+
+                                <!-- Power / Limit -->
+                                <StackPanel Margin="0,0,22,4">
+                                    <TextBlock Text="{loc:Loc Tuning_Strip_Power}" FontSize="10.5" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                    <TextBlock Text="{Binding PowerStatusDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="15" FontWeight="SemiBold" />
+                                </StackPanel>
+
+                                <!-- Fan -->
+                                <StackPanel Margin="0,0,22,4">
+                                    <TextBlock Text="{loc:Loc Tuning_Strip_Fan}" FontSize="10.5" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding FanSpeedDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="15" FontWeight="SemiBold" Margin="0,0,6,0" />
+                                        <TextBlock Text="{Binding FanCountDisplay, StringFormat='({0})'}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <!-- Control Mode -->
+                                <StackPanel Margin="0,0,22,4">
+                                    <TextBlock Text="{loc:Loc Tuning_Strip_Mode}" FontSize="10.5" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                    <Border CornerRadius="4" Padding="7,2" Margin="0,2,0,0" Background="{DynamicResource NvCardInsetBrush}" BorderThickness="1">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="BorderBrush" Value="{DynamicResource NvBorderBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsLiveFanCurveActive}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource NvStatusOkBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsEmergencyOverrideActive}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource NvStatusErrorBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsWatchdogTriggered}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource NvStatusWarnBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="{Binding ControlModeDisplay}" FontSize="11" FontWeight="SemiBold" />
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- Admin Status Dot -->
+                                <StackPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tuning_Strip_Privileges}" FontSize="10.5" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                        <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <Ellipse.Style>
+                                                <Style TargetType="Ellipse">
+                                                    <Setter Property="Fill" Value="{DynamicResource NvStatusWarnBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsAdministrator}" Value="True">
+                                                            <Setter Property="Fill" Value="{DynamicResource NvStatusOkBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Ellipse.Style>
+                                        </Ellipse>
+                                        <TextBlock Text="{Binding AdminStatusText}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:Button Command="{Binding RefreshCapabilitiesCommand}" Appearance="Secondary" Padding="10,6" Margin="0,0,8,0">
+                                    <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="14" />
+                                </ui:Button>
+                                <ui:Button Command="{Binding RestoreDefaultsCommand}"
+                                           IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                                           Appearance="Secondary"
+                                           Padding="12,6">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="ArrowReset24" FontSize="14" Margin="0,0,6,0" />
+                                        <TextBlock Text="{loc:Loc Tuning_RestoreDefaultsButton}" FontSize="12" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </ui:Button>
+                            </StackPanel>
+                        </Grid>
+                    </ui:Card>
+
+                    <!-- Status Feedback Banner -->
+                    <Border CornerRadius="6"
+                            Padding="12,9"
+                            Margin="0,0,0,12"
+                            Background="{DynamicResource NvCardInsetBrush}"
+                            BorderThickness="1"
+                            Visibility="{Binding HasStatusMessage, Converter={StaticResource BoolToVis}}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="BorderBrush" Value="{DynamicResource NvStatusOkBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsStatusWarning}" Value="True">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource NvStatusWarnBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsStatusError}" Value="True">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource NvStatusErrorBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding StatusMessage}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    </Border>
+
+                    <!-- Non-Admin Live Mode Notice -->
+                    <Border CornerRadius="6"
+                            Padding="12,9"
+                            Margin="0,0,0,12"
+                            Background="{DynamicResource NvCardInsetBrush}"
+                            BorderBrush="{DynamicResource NvStatusWarnBrush}"
+                            BorderThickness="1"
+                            Visibility="{Binding ShowNonAdminLiveNotice, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="ShieldError24" FontSize="16" Foreground="{DynamicResource NvStatusWarnBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{loc:Loc Tuning_NonAdminLiveNotice}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- NVML Unavailable Notice -->
+                    <Border CornerRadius="6"
+                            Padding="12,10"
+                            Margin="0,0,0,12"
+                            Background="{DynamicResource NvCardInsetBrush}"
+                            BorderBrush="{DynamicResource NvStatusWarnBrush}"
+                            BorderThickness="1"
+                            Visibility="{Binding IsNvmlUnavailable, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <ui:SymbolIcon Symbol="Warning24" FontSize="16" Foreground="{DynamicResource NvStatusWarnBrush}" Margin="0,0,8,0" />
+                                <TextBlock Text="{loc:Loc Lab_NvmlUnavailableTitle}" FontWeight="SemiBold" FontSize="13" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding NvmlUnavailableMessage}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Power Limit Card -->
+                    <ui:Card Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="{loc:Loc Tuning_Power_Title}" FontSize="15" FontWeight="SemiBold" />
+                                    <TextBlock Text="{loc:Loc Tuning_Power_Subtitle}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tuning_Power_VbiosRangeLabel}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" HorizontalAlignment="Right" />
+                                    <TextBlock Text="{Binding VbiosRangeDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Border CornerRadius="5"
+                                    Padding="10,8"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderBrush="{DynamicResource NvStatusWarnBrush}"
+                                    BorderThickness="1"
+                                    Visibility="{Binding IsPowerControlUnsupported, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding PowerUnsupportedMessage}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                            </Border>
+
+                            <Grid Margin="0,0,0,10" IsEnabled="{Binding IsPowerControlSupported}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Slider Grid.Column="0"
+                                        Minimum="{Binding MinPowerWatts}"
+                                        Maximum="{Binding MaxPowerWatts}"
+                                        Value="{Binding TargetPowerWatts, Mode=TwoWay}"
+                                        TickFrequency="1"
+                                        IsSnapToTickEnabled="True"
+                                        VerticalAlignment="Center"
+                                        Margin="0,0,16,0" />
+
+                                <Border Grid.Column="1"
+                                        CornerRadius="5"
+                                        Padding="10,5"
+                                        Background="{DynamicResource NvCardInsetBrush}"
+                                        BorderBrush="{DynamicResource NvBorderBrush}"
+                                        BorderThickness="1">
+                                    <TextBlock Text="{Binding TargetPowerPercentDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="12.5" FontWeight="SemiBold" />
+                                </Border>
+                            </Grid>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <WrapPanel Grid.Column="0" VerticalAlignment="Center" IsEnabled="{Binding IsPowerControlSupported}">
+                                    <ui:Button Command="{Binding SetPowerPercentPresetCommand}" CommandParameter="75" Content="75%" Appearance="Secondary" Padding="10,5" Margin="0,0,6,0" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                    <ui:Button Command="{Binding SetPowerPercentPresetCommand}" CommandParameter="85" Content="85%" Appearance="Secondary" Padding="10,5" Margin="0,0,6,0" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                    <ui:Button Command="{Binding SetPowerPercentPresetCommand}" CommandParameter="100" Content="100%" Appearance="Secondary" Padding="10,5" Margin="0,0,6,0" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                    <ui:Button Command="{Binding SetPowerPercentPresetCommand}" CommandParameter="max" Content="{loc:Loc Tuning_Power_ChipMax}" Appearance="Secondary" Padding="10,5" FontSize="11.5" />
+                                </WrapPanel>
+
+                                <ui:Button Grid.Column="1"
+                                           Command="{Binding ApplyPowerLimitCommand}"
+                                           IsEnabled="{Binding CanApplyPowerLimit}"
+                                           Appearance="Primary"
+                                           Padding="14,7">
+                                    <TextBlock Text="{Binding ApplyPowerButtonText}" FontWeight="SemiBold" FontSize="12" />
+                                </ui:Button>
+                            </Grid>
+                        </StackPanel>
+                    </ui:Card>
+
+                    <!-- Safe Fan Curve Card -->
+                    <ui:Card Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{loc:Loc Tuning_Fan_Title}" FontSize="15" FontWeight="SemiBold" />
+                                    <TextBlock Text="{loc:Loc Tuning_Fan_Subtitle}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+
+                                <ui:Button Grid.Column="1"
+                                           Command="{Binding ToggleFanCurveCommand}"
+                                           IsEnabled="{Binding CanToggleFanCurve}"
+                                           VerticalAlignment="Top"
+                                           Padding="14,7">
+                                    <ui:Button.Style>
+                                        <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                            <Setter Property="Appearance" Value="Primary" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsLiveFanCurveActive}" Value="True">
+                                                    <Setter Property="Appearance" Value="Danger" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ui:Button.Style>
+                                    <TextBlock Text="{Binding FanCurveActionButtonText}" FontWeight="SemiBold" FontSize="12" />
+                                </ui:Button>
+                            </Grid>
+
+                            <Border CornerRadius="5"
+                                    Padding="10,8"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderBrush="{DynamicResource NvStatusWarnBrush}"
+                                    BorderThickness="1"
+                                    Visibility="{Binding IsFanControlUnsupported, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding FanUnsupportedMessage}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                            </Border>
+
+                            <!-- Presets + Hysteresis Toolbar -->
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tuning_Presets_Label}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <ui:Button Command="{Binding LoadPresetCommand}"
+                                               CommandParameter="{x:Static tuning:GpuTuningPresetId.HardwareDefaultAuto}"
+                                               Content="{loc:Loc Tuning_Preset_Auto}"
+                                               Appearance="Secondary"
+                                               Padding="10,5"
+                                               Margin="0,0,6,0"
+                                               FontSize="11.5" />
+                                    <ui:Button Command="{Binding LoadPresetCommand}"
+                                               CommandParameter="{x:Static tuning:GpuTuningPresetId.QuietAndCool}"
+                                               Content="{loc:Loc Tuning_Preset_QuietCool}"
+                                               Appearance="Secondary"
+                                               Padding="10,5"
+                                               Margin="0,0,6,0"
+                                               FontSize="11.5" />
+                                    <ui:Button Command="{Binding LoadPresetCommand}"
+                                               CommandParameter="{x:Static tuning:GpuTuningPresetId.MaxCooling}"
+                                               Content="{loc:Loc Tuning_Preset_MaxCooling}"
+                                               Appearance="Secondary"
+                                               Padding="10,5"
+                                               FontSize="11.5" />
+                                </WrapPanel>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tuning_Hysteresis_Label}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <Border CornerRadius="5" Padding="2" Background="{DynamicResource NvCardInsetBrush}" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="2°C" Command="{Binding SelectHysteresisCommand}" CommandParameter="2" Padding="8,3" FontFamily="{StaticResource NvMonoFont}" FontSize="11" BorderThickness="0" Cursor="Hand">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                        <Setter Property="Background" Value="Transparent" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsHysteresis2}" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource NvNavActiveBrush}" />
+                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
+                                            <Button Content="3°C" Command="{Binding SelectHysteresisCommand}" CommandParameter="3" Padding="8,3" FontFamily="{StaticResource NvMonoFont}" FontSize="11" BorderThickness="0" Cursor="Hand">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                        <Setter Property="Background" Value="Transparent" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsHysteresis3}" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource NvNavActiveBrush}" />
+                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
+                                            <Button Content="5°C" Command="{Binding SelectHysteresisCommand}" CommandParameter="5" Padding="8,3" FontFamily="{StaticResource NvMonoFont}" FontSize="11" BorderThickness="0" Cursor="Hand">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                        <Setter Property="Background" Value="Transparent" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsHysteresis5}" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource NvNavActiveBrush}" />
+                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Native WPF Interactive Fan Curve Graph -->
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="42" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Y-Axis Labels -->
+                                <Grid Grid.Column="0" Height="210" Margin="0,0,6,0">
+                                    <TextBlock Text="100%" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" />
+                                    <TextBlock Text="75%" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,48,0,0" />
+                                    <TextBlock Text="50%" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    <TextBlock Text="25%" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,48" />
+                                    <TextBlock Text="0%" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
+                                </Grid>
+
+                                <Border Grid.Column="1"
+                                        Height="210"
+                                        CornerRadius="6"
+                                        Background="{DynamicResource NvCardInsetBrush}"
+                                        BorderBrush="{DynamicResource NvBorderBrush}"
+                                        BorderThickness="1"
+                                        ClipToBounds="True">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <Border Grid.Row="0" BorderBrush="{DynamicResource NvChartGridBrush}" BorderThickness="0,0,0,1" />
+                                        <Border Grid.Row="1" BorderBrush="{DynamicResource NvChartGridBrush}" BorderThickness="0,0,0,1" />
+                                        <Border Grid.Row="2" BorderBrush="{DynamicResource NvChartGridBrush}" BorderThickness="0,0,0,1" />
+
+                                        <Canvas x:Name="FanCurveCanvas"
+                                                Grid.RowSpan="4"
+                                                Background="Transparent"
+                                                SizeChanged="OnFanCurveCanvasSizeChanged">
+
+                                            <!-- Hard thermal safety floor shaded zone -->
+                                            <Polygon Points="{Binding SafetyFloorPolygonPoints}" Fill="#1FF59E0B" />
+                                            <Polyline Points="{Binding SafetyFloorOutlinePoints}"
+                                                      Stroke="{DynamicResource NvStatusWarnBrush}"
+                                                      StrokeThickness="1"
+                                                      StrokeDashArray="4,3"
+                                                      Opacity="0.65" />
+
+                                            <!-- Vertical thermal guardrail markers -->
+                                            <Line X1="{Binding Floor65LineX}" X2="{Binding Floor65LineX}" Y1="0" Y2="210" Stroke="{DynamicResource NvStatusWarnBrush}" StrokeThickness="1" StrokeDashArray="2,4" Opacity="0.35" />
+                                            <Line X1="{Binding Floor75LineX}" X2="{Binding Floor75LineX}" Y1="0" Y2="210" Stroke="{DynamicResource NvStatusWarnBrush}" StrokeThickness="1" StrokeDashArray="2,4" Opacity="0.45" />
+                                            <Line X1="{Binding EmergencyLineX}" X2="{Binding EmergencyLineX}" Y1="0" Y2="210" Stroke="{DynamicResource NvStatusErrorBrush}" StrokeThickness="1.2" StrokeDashArray="3,3" Opacity="0.7" />
+
+                                            <!-- Effective curve area + solid line -->
+                                            <Polygon Points="{Binding EffectiveCurveAreaPoints}">
+                                                <Polygon.Fill>
+                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                        <GradientStop Color="#3676B900" Offset="0" />
+                                                        <GradientStop Color="#0476B900" Offset="1" />
+                                                    </LinearGradientBrush>
+                                                </Polygon.Fill>
+                                            </Polygon>
+
+                                            <!-- Raw requested curve (subtle dashed when safety floor raises a segment) -->
+                                            <Polyline Points="{Binding UserCurveLinePoints}"
+                                                      Stroke="{DynamicResource NvTextMutedBrush}"
+                                                      StrokeThickness="1.2"
+                                                      StrokeDashArray="3,3"
+                                                      Opacity="0.65" />
+
+                                            <Polyline Points="{Binding EffectiveCurveLinePoints}"
+                                                      Stroke="{DynamicResource NvAccentBrush}"
+                                                      StrokeThickness="2.2"
+                                                      StrokeLineJoin="Round" />
+
+                                            <!-- Live Temp / Fan crosshair + dot -->
+                                            <Line X1="{Binding LiveCrosshairX}" X2="{Binding LiveCrosshairX}" Y1="0" Y2="210" Stroke="{DynamicResource NvStatusInfoBrush}" StrokeThickness="1" StrokeDashArray="2,3" Opacity="0.55" Visibility="{Binding HasLiveDot, Converter={StaticResource BoolToVis}}" />
+                                            <Line X1="0" X2="2000" Y1="{Binding LiveCrosshairY}" Y2="{Binding LiveCrosshairY}" Stroke="{DynamicResource NvStatusInfoBrush}" StrokeThickness="1" StrokeDashArray="2,3" Opacity="0.55" Visibility="{Binding HasLiveDot, Converter={StaticResource BoolToVis}}" />
+                                            <Ellipse Canvas.Left="{Binding LiveDotLeft}"
+                                                     Canvas.Top="{Binding LiveDotTop}"
+                                                     Width="10"
+                                                     Height="10"
+                                                     Fill="{DynamicResource NvStatusInfoBrush}"
+                                                     Stroke="#FFFFFFFF"
+                                                     StrokeThickness="1.5"
+                                                     Visibility="{Binding HasLiveDot, Converter={StaticResource BoolToVis}}" />
+
+                                            <!-- Draggable control points -->
+                                            <ItemsControl ItemsSource="{Binding CurvePoints}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <Canvas />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemContainerStyle>
+                                                    <Style TargetType="ContentPresenter">
+                                                        <Setter Property="Canvas.Left" Value="{Binding CanvasLeft}" />
+                                                        <Setter Property="Canvas.Top" Value="{Binding CanvasTop}" />
+                                                    </Style>
+                                                </ItemsControl.ItemContainerStyle>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Ellipse Width="13"
+                                                                 Height="13"
+                                                                 Cursor="Hand"
+                                                                 ToolTip="{Binding TooltipText}"
+                                                                 MouseLeftButtonDown="OnCurvePointMouseLeftButtonDown"
+                                                                 MouseMove="OnCurvePointMouseMove"
+                                                                 MouseLeftButtonUp="OnCurvePointMouseLeftButtonUp">
+                                                            <Ellipse.Style>
+                                                                <Style TargetType="Ellipse">
+                                                                    <Setter Property="Fill" Value="{DynamicResource NvAccentBrush}" />
+                                                                    <Setter Property="Stroke" Value="{DynamicResource NvCardBrush}" />
+                                                                    <Setter Property="StrokeThickness" Value="2" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSafetyFloorRaised}" Value="True">
+                                                                            <Setter Property="Fill" Value="{DynamicResource NvStatusWarnBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Ellipse.Style>
+                                                        </Ellipse>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Canvas>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+
+                            <!-- X-Axis Legend -->
+                            <Grid Margin="42,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="20°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                <TextBlock Grid.Column="1" Text="35°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                <TextBlock Grid.Column="2" Text="50°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                <TextBlock Grid.Column="3" Text="65°C (40%+)" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" />
+                                <TextBlock Grid.Column="4" Text="75°C (65%+)" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" />
+                                <TextBlock Grid.Column="5" Text="95°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" HorizontalAlignment="Right" />
+                            </Grid>
+
+                            <!-- Compact Legend Row -->
+                            <WrapPanel Margin="0,0,0,10">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                                    <Rectangle Width="14" Height="3" Fill="{DynamicResource NvAccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tuning_Legend_EffectiveCurve}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                                    <Rectangle Width="12" Height="10" Fill="#33F59E0B" Stroke="{DynamicResource NvStatusWarnBrush}" StrokeThickness="1" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tuning_Legend_SafetyFloor}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                                    <Ellipse Width="8" Height="8" Fill="{DynamicResource NvStatusInfoBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tuning_Legend_LivePoint}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                </StackPanel>
+                                <TextBlock Text="{loc:Loc Tuning_Graph_DragHint}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
+                            </WrapPanel>
+
+                            <!-- Compact Editable Control Point Rows -->
+                            <ItemsControl ItemsSource="{Binding CurvePoints}" Margin="0,0,-8,0">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="5" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="6"
+                                                Padding="10,8"
+                                                Margin="0,0,8,0"
+                                                Background="{DynamicResource NvCardInsetBrush}"
+                                                BorderThickness="1">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource NvBorderBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSafetyFloorRaised}" Value="True">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource NvStatusWarnBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <StackPanel>
+                                                <Grid Margin="0,0,0,6">
+                                                    <TextBlock Text="{Binding Index, StringFormat='P{0}'}" FontFamily="{StaticResource NvMonoFont}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                                    <TextBlock Text="{loc:Loc Tuning_Point_FloorBadge}"
+                                                               FontSize="9.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource NvStatusWarnBrush}"
+                                                               HorizontalAlignment="Right"
+                                                               Visibility="{Binding IsSafetyFloorRaised, Converter={StaticResource BoolToVis}}" />
+                                                </Grid>
+
+                                                <Grid Margin="0,0,0,4">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <ui:Button Grid.Column="0" Content="-" Command="{Binding DataContext.DecrementPointTempCommand, ElementName=PowerFanRoot}" CommandParameter="{Binding}" Padding="6,2" FontSize="11" Appearance="Secondary" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding TemperatureDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <ui:Button Grid.Column="2" Content="+" Command="{Binding DataContext.IncrementPointTempCommand, ElementName=PowerFanRoot}" CommandParameter="{Binding}" Padding="6,2" FontSize="11" Appearance="Secondary" />
+                                                </Grid>
+
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <ui:Button Grid.Column="0" Content="-" Command="{Binding DataContext.DecrementPointFanCommand, ElementName=PowerFanRoot}" CommandParameter="{Binding}" Padding="6,2" FontSize="11" Appearance="Secondary" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding FanSpeedDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <ui:Button Grid.Column="2" Content="+" Command="{Binding DataContext.IncrementPointFanCommand, ElementName=PowerFanRoot}" CommandParameter="{Binding}" Padding="6,2" FontSize="11" Appearance="Secondary" />
+                                                </Grid>
+
+                                                <TextBlock Text="{Binding EffectiveFanDisplay, StringFormat='Eff: {0}'}"
+                                                           FontFamily="{StaticResource NvMonoFont}"
+                                                           FontSize="10"
+                                                           Foreground="{DynamicResource NvStatusWarnBrush}"
+                                                           HorizontalAlignment="Center"
+                                                           Margin="0,4,0,0"
+                                                           Visibility="{Binding IsSafetyFloorRaised, Converter={StaticResource BoolToVis}}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ui:Card>
+
+                    <!-- Safety Note -->
+                    <Border CornerRadius="6"
+                            Padding="12,10"
+                            Background="{DynamicResource NvCardInsetBrush}"
+                            BorderBrush="{DynamicResource NvBorderBrush}"
+                            BorderThickness="1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ui:SymbolIcon Grid.Column="0" Symbol="ShieldCheckmark24" FontSize="16" Foreground="{DynamicResource NvStatusOkBrush}" Margin="0,1,10,0" VerticalAlignment="Top" />
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="{loc:Loc Tuning_SafetyNoteTitle}" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,2" />
+                                <TextBlock Text="{Binding SafetyNoteDisplay}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                 </StackPanel>
 
             </Grid>

@@ -4,12 +4,17 @@ using NvForge.Core.Abstractions;
 namespace NvForge.Core.Infrastructure;
 
 /// <summary>
-/// Strictly read-only dynamic P/Invoke wrapper over nvml.dll for GPU telemetry, PCIe link health, and throttle reasons.
+/// Dynamic P/Invoke wrapper over nvml.dll for GPU telemetry, PCIe link health, throttle reasons,
+/// and official hardware-bounded power/fan controls.
 /// </summary>
 public sealed class NativeNvmlClient : INvmlClient
 {
     private const int NvmlSuccess = 0;
+    private const int NvmlErrorNotSupported = 3;
+    private const int NvmlErrorNoPermission = 4;
     private const uint NvmlTemperatureGpu = 0;
+    private const uint NvmlTemperatureThresholdShutdown = 0;
+    private const uint NvmlTemperatureThresholdSlowdown = 1;
     private const uint NvmlClockGraphics = 0;
     private const uint NvmlClockMem = 2;
 
@@ -44,6 +49,18 @@ public sealed class NativeNvmlClient : INvmlClient
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int NvmlDeviceGetCurrentClocksThrottleReasonsDelegate(nint device, out ulong reasons);
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceGetPowerConstraintsDelegate(nint device, out uint minLimitMw, out uint maxLimitMw);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceGetIndexedUIntDelegate(nint device, uint indexOrType, out uint value);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceSetUIntDelegate(nint device, uint value);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceSetFanSpeedV2Delegate(nint device, uint fanIndex, uint speedPercent);
+
     private readonly object _sync = new();
     private nint _libraryHandle;
     private string _loadedPath = string.Empty;
@@ -64,6 +81,16 @@ public sealed class NativeNvmlClient : INvmlClient
     private NvmlDeviceGetUIntMetricDelegate? _getMaxPcieWidth;
     private NvmlDeviceGetCurrentClocksThrottleReasonsDelegate? _getThrottleReasons;
     private NvmlDeviceGetUtilizationRatesDelegate? _getUtilizationRates;
+    private NvmlDeviceGetPowerConstraintsDelegate? _getPowerConstraints;
+    private NvmlDeviceGetUIntMetricDelegate? _getDefaultPowerLimit;
+    private NvmlDeviceGetUIntMetricDelegate? _getPowerManagementLimit;
+    private NvmlDeviceGetUIntMetricDelegate? _getNumFans;
+    private NvmlDeviceGetIndexedUIntDelegate? _getFanSpeedV2;
+    private NvmlDeviceGetIndexedUIntDelegate? _getFanControlPolicyV2;
+    private NvmlDeviceGetIndexedUIntDelegate? _getTemperatureThreshold;
+    private NvmlDeviceSetUIntDelegate? _setPowerManagementLimit;
+    private NvmlDeviceSetFanSpeedV2Delegate? _setFanSpeedV2;
+    private NvmlDeviceSetUIntDelegate? _setDefaultFanSpeedV2;
 
     public NvmlAvailability ProbeAvailability()
     {
@@ -161,6 +188,203 @@ public sealed class NativeNvmlClient : INvmlClient
         }
     }
 
+    public NvmlRawTuningCapabilities ReadTuningCapabilities(uint deviceIndex = 0)
+    {
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return TuningFailure("NVML client disposed.");
+            }
+
+            if (!EnsureInitialized(out string initError))
+            {
+                return TuningFailure(initError);
+            }
+
+            try
+            {
+                int handleStatus = _getHandleByIndex!(deviceIndex, out nint device);
+                if (handleStatus != NvmlSuccess || device == nint.Zero)
+                {
+                    return TuningFailure($"nvmlDeviceGetHandleByIndex_v2({deviceIndex}) returned {handleStatus}.");
+                }
+
+                uint? currentLimitMw = ReadOptionalUInt(_getPowerManagementLimit, device)
+                    ?? ReadOptionalUInt(_getEnforcedPowerLimit, device);
+                uint? defaultLimitMw = ReadOptionalUInt(_getDefaultPowerLimit, device);
+
+                uint? minLimitMw = null;
+                uint? maxLimitMw = null;
+                if (_getPowerConstraints is not null &&
+                    _getPowerConstraints(device, out uint minVal, out uint maxVal) == NvmlSuccess)
+                {
+                    minLimitMw = minVal;
+                    maxLimitMw = maxVal;
+                }
+
+                uint? fanCount = ReadOptionalUInt(_getNumFans, device);
+                uint? temp = _getTemperature is not null && _getTemperature(device, NvmlTemperatureGpu, out uint t) == NvmlSuccess
+                    ? t
+                    : null;
+
+                uint? fanPercent = ReadOptionalUInt(_getFanSpeed, device);
+                if (!fanPercent.HasValue && _getFanSpeedV2 is not null &&
+                    _getFanSpeedV2(device, 0, out uint f2) == NvmlSuccess)
+                {
+                    fanPercent = f2;
+                }
+
+                NvmlFanControlPolicy? policy = null;
+                if (_getFanControlPolicyV2 is not null &&
+                    _getFanControlPolicyV2(device, 0, out uint policyRaw) == NvmlSuccess)
+                {
+                    policy = policyRaw switch
+                    {
+                        0 => NvmlFanControlPolicy.Auto,
+                        1 => NvmlFanControlPolicy.Manual,
+                        _ => NvmlFanControlPolicy.Unknown
+                    };
+                }
+
+                uint? slowdownTemp = ReadOptionalIndexedUInt(_getTemperatureThreshold, device, NvmlTemperatureThresholdSlowdown);
+                uint? shutdownTemp = ReadOptionalIndexedUInt(_getTemperatureThreshold, device, NvmlTemperatureThresholdShutdown);
+
+                return new NvmlRawTuningCapabilities(
+                    Succeeded: true,
+                    ErrorMessage: string.Empty,
+                    CurrentPowerLimitMilliwatts: currentLimitMw,
+                    DefaultPowerLimitMilliwatts: defaultLimitMw,
+                    MinPowerLimitMilliwatts: minLimitMw,
+                    MaxPowerLimitMilliwatts: maxLimitMw,
+                    FanCount: fanCount,
+                    CurrentTemperatureC: temp,
+                    CurrentFanSpeedPercent: fanPercent,
+                    FanControlPolicy: policy,
+                    SlowdownTemperatureThresholdC: slowdownTemp,
+                    ShutdownTemperatureThresholdC: shutdownTemp,
+                    HasSetPowerLimitExport: _setPowerManagementLimit is not null,
+                    HasSetFanSpeedExport: _setFanSpeedV2 is not null,
+                    HasSetDefaultFanSpeedExport: _setDefaultFanSpeedV2 is not null);
+            }
+            catch (Exception ex)
+            {
+                return TuningFailure(ex.Message);
+            }
+        }
+    }
+
+    public NvmlWriteResult SetPowerManagementLimit(uint limitMilliwatts, uint deviceIndex = 0)
+    {
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return WriteFailure(-1, false, false, "NVML client disposed.");
+            }
+
+            if (!EnsureInitialized(out string initError))
+            {
+                return WriteFailure(-1, false, false, initError);
+            }
+
+            if (_setPowerManagementLimit is null)
+            {
+                return WriteFailure(NvmlErrorNotSupported, true, false, "nvmlDeviceSetPowerManagementLimit export is unavailable.");
+            }
+
+            try
+            {
+                int handleStatus = _getHandleByIndex!(deviceIndex, out nint device);
+                if (handleStatus != NvmlSuccess || device == nint.Zero)
+                {
+                    return MapWriteStatus(handleStatus, $"nvmlDeviceGetHandleByIndex_v2({deviceIndex})");
+                }
+
+                int status = _setPowerManagementLimit(device, limitMilliwatts);
+                return MapWriteStatus(status, $"nvmlDeviceSetPowerManagementLimit({limitMilliwatts} mW)");
+            }
+            catch (Exception ex)
+            {
+                return WriteFailure(-1, false, false, ex.Message);
+            }
+        }
+    }
+
+    public NvmlWriteResult SetFanSpeedPercent(uint fanIndex, uint speedPercent, uint deviceIndex = 0)
+    {
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return WriteFailure(-1, false, false, "NVML client disposed.");
+            }
+
+            if (!EnsureInitialized(out string initError))
+            {
+                return WriteFailure(-1, false, false, initError);
+            }
+
+            if (_setFanSpeedV2 is null)
+            {
+                return WriteFailure(NvmlErrorNotSupported, true, false, "nvmlDeviceSetFanSpeed_v2 export is unavailable.");
+            }
+
+            try
+            {
+                int handleStatus = _getHandleByIndex!(deviceIndex, out nint device);
+                if (handleStatus != NvmlSuccess || device == nint.Zero)
+                {
+                    return MapWriteStatus(handleStatus, $"nvmlDeviceGetHandleByIndex_v2({deviceIndex})");
+                }
+
+                int status = _setFanSpeedV2(device, fanIndex, speedPercent);
+                return MapWriteStatus(status, $"nvmlDeviceSetFanSpeed_v2(fan={fanIndex}, speed={speedPercent}%)");
+            }
+            catch (Exception ex)
+            {
+                return WriteFailure(-1, false, false, ex.Message);
+            }
+        }
+    }
+
+    public NvmlWriteResult SetDefaultFanSpeed(uint fanIndex, uint deviceIndex = 0)
+    {
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return WriteFailure(-1, false, false, "NVML client disposed.");
+            }
+
+            if (!EnsureInitialized(out string initError))
+            {
+                return WriteFailure(-1, false, false, initError);
+            }
+
+            if (_setDefaultFanSpeedV2 is null)
+            {
+                return WriteFailure(NvmlErrorNotSupported, true, false, "nvmlDeviceSetDefaultFanSpeed_v2 export is unavailable.");
+            }
+
+            try
+            {
+                int handleStatus = _getHandleByIndex!(deviceIndex, out nint device);
+                if (handleStatus != NvmlSuccess || device == nint.Zero)
+                {
+                    return MapWriteStatus(handleStatus, $"nvmlDeviceGetHandleByIndex_v2({deviceIndex})");
+                }
+
+                int status = _setDefaultFanSpeedV2(device, fanIndex);
+                return MapWriteStatus(status, $"nvmlDeviceSetDefaultFanSpeed_v2(fan={fanIndex})");
+            }
+            catch (Exception ex)
+            {
+                return WriteFailure(-1, false, false, ex.Message);
+            }
+        }
+    }
+
     public void Dispose()
     {
         lock (_sync)
@@ -222,6 +446,16 @@ public sealed class NativeNvmlClient : INvmlClient
         _getMaxPcieWidth = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetMaxPcieLinkWidth");
         _getThrottleReasons = ResolveExport<NvmlDeviceGetCurrentClocksThrottleReasonsDelegate>("nvmlDeviceGetCurrentClocksThrottleReasons");
         _getUtilizationRates = ResolveExport<NvmlDeviceGetUtilizationRatesDelegate>("nvmlDeviceGetUtilizationRates");
+        _getPowerConstraints = ResolveExport<NvmlDeviceGetPowerConstraintsDelegate>("nvmlDeviceGetPowerManagementLimitConstraints");
+        _getDefaultPowerLimit = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetPowerManagementDefaultLimit");
+        _getPowerManagementLimit = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetPowerManagementLimit");
+        _getNumFans = ResolveExport<NvmlDeviceGetUIntMetricDelegate>("nvmlDeviceGetNumFans");
+        _getFanSpeedV2 = ResolveExport<NvmlDeviceGetIndexedUIntDelegate>("nvmlDeviceGetFanSpeed_v2");
+        _getFanControlPolicyV2 = ResolveExport<NvmlDeviceGetIndexedUIntDelegate>("nvmlDeviceGetFanControlPolicy_v2");
+        _getTemperatureThreshold = ResolveExport<NvmlDeviceGetIndexedUIntDelegate>("nvmlDeviceGetTemperatureThreshold");
+        _setPowerManagementLimit = ResolveExport<NvmlDeviceSetUIntDelegate>("nvmlDeviceSetPowerManagementLimit");
+        _setFanSpeedV2 = ResolveExport<NvmlDeviceSetFanSpeedV2Delegate>("nvmlDeviceSetFanSpeed_v2");
+        _setDefaultFanSpeedV2 = ResolveExport<NvmlDeviceSetUIntDelegate>("nvmlDeviceSetDefaultFanSpeed_v2");
 
         if (_init is null || _shutdown is null || _getHandleByIndex is null)
         {
@@ -291,6 +525,34 @@ public sealed class NativeNvmlClient : INvmlClient
 
         return fn(device, out uint value) == NvmlSuccess ? value : null;
     }
+
+    private static uint? ReadOptionalIndexedUInt(NvmlDeviceGetIndexedUIntDelegate? fn, nint device, uint arg)
+    {
+        if (fn is null)
+        {
+            return null;
+        }
+
+        return fn(device, arg, out uint value) == NvmlSuccess ? value : null;
+    }
+
+    private static NvmlWriteResult MapWriteStatus(int status, string operation)
+    {
+        if (status == NvmlSuccess)
+        {
+            return new NvmlWriteResult(true, status, false, false, string.Empty);
+        }
+
+        bool notSupported = status == NvmlErrorNotSupported;
+        bool noPermission = status == NvmlErrorNoPermission;
+        return new NvmlWriteResult(false, status, notSupported, noPermission, $"{operation} returned NVML status {status}.");
+    }
+
+    private static NvmlWriteResult WriteFailure(int status, bool notSupported, bool noPermission, string message) =>
+        new(false, status, notSupported, noPermission, message);
+
+    private static NvmlRawTuningCapabilities TuningFailure(string message) =>
+        new(false, message, null, null, null, null, null, null, null, null, null, null, false, false, false);
 
     private static NvmlRawGpuSample Failure(string message) =>
         new(false, message, null, null, null, null, null, null, null, null, null, null, null, null, null);

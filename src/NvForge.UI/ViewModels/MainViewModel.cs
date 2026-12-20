@@ -146,6 +146,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _logger.LogsCleared += OnLoggerLogsCleared;
         _localization.LanguageChanged += OnLanguageChanged;
         DriverStudio.DriverLookupStateChanged += OnDriverLookupStateChanged;
+        ExperimentalLab.PropertyChanged += OnExperimentalLabPropertyChanged;
     }
 
     public DriverStudioViewModel DriverStudio { get; }
@@ -161,6 +162,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool HasLogs => LogEntries.Count > 0;
 
     public bool IsLiveMode => !IsDryRunMode;
+    public bool IsCustomFanCurveActive => ExperimentalLab.IsCustomFanCurveActive;
     public bool IsNotCheckingAppUpdate => !IsCheckingAppUpdate;
     public bool HasAppUpdatePublished => !string.IsNullOrWhiteSpace(AppUpdatePublishedDisplay);
 
@@ -394,11 +396,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         if (!value && CurrentSection == NavSection.ExperimentalLab)
         {
+            ExperimentalLab.EnsureSafeHardwareShutdown();
             Navigate(NavSection.About);
+        }
+        else if (!value)
+        {
+            ExperimentalLab.EnsureSafeHardwareShutdown();
+            ExperimentalLab.SetViewActive(false);
         }
         else
         {
-            ExperimentalLab.SetViewActive(value && CurrentSection == NavSection.ExperimentalLab);
+            ExperimentalLab.SetViewActive(CurrentSection == NavSection.ExperimentalLab);
         }
     }
 
@@ -726,6 +734,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RaiseDriverUpdatePropertiesChanged();
     }
 
+    private void OnExperimentalLabPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ExperimentalLabViewModel.IsCustomFanCurveActive))
+        {
+            OnPropertyChanged(nameof(IsCustomFanCurveActive));
+        }
+    }
+
+    public void EnsureSafeHardwareShutdown() => ExperimentalLab.EnsureSafeHardwareShutdown();
+
     private void RaiseDriverUpdatePropertiesChanged()
     {
         OnPropertyChanged(nameof(IsCheckingUpdates));
@@ -751,6 +769,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _logger.LogsCleared -= OnLoggerLogsCleared;
         _localization.LanguageChanged -= OnLanguageChanged;
         DriverStudio.DriverLookupStateChanged -= OnDriverLookupStateChanged;
+        ExperimentalLab.PropertyChanged -= OnExperimentalLabPropertyChanged;
         DriverStudio.Dispose();
         ExperimentalLab.Dispose();
     }

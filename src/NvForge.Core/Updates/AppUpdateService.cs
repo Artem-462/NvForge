@@ -339,7 +339,9 @@ public sealed class AppUpdateService : IAppUpdateService
             return string.Empty;
         }
 
-        string combined = string.Join(" | ", lines);
+        string combined = string.Join(" | ", lines)
+            .Replace("**", string.Empty, StringComparison.Ordinal)
+            .Replace("`", string.Empty, StringComparison.Ordinal);
         return combined.Length <= MaxSummaryLength
             ? combined
             : combined[..(MaxSummaryLength - 3)].TrimEnd() + "...";

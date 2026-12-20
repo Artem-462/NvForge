@@ -200,6 +200,9 @@ public sealed class ExperimentalLabNvmlTests : IDisposable
         {
             NvmlRawGpuSample sample = client.ReadPrimaryGpuSample(0);
             Assert.True(sample.Succeeded, $"NVML read-only sample failed: {sample.ErrorMessage}");
+
+            NvmlRawTuningCapabilities caps = client.ReadTuningCapabilities(0);
+            Assert.True(caps.Succeeded, $"NVML read-only tuning probe failed: {caps.ErrorMessage}");
         }
     }
 }
@@ -210,6 +213,18 @@ internal sealed class FakeNvmlClient(NvmlAvailability availability, NvmlRawGpuSa
 
     public NvmlRawGpuSample ReadPrimaryGpuSample(uint deviceIndex = 0) =>
         sample ?? new NvmlRawGpuSample(false, "Unavailable", null, null, null, null, null, null, null, null, null, null, null, null, null);
+
+    public NvmlRawTuningCapabilities ReadTuningCapabilities(uint deviceIndex = 0) =>
+        new(false, "Not configured in read-only test double.", null, null, null, null, null, null, null, null, null, null, false, false, false);
+
+    public NvmlWriteResult SetPowerManagementLimit(uint limitMilliwatts, uint deviceIndex = 0) =>
+        new(false, 3, true, false, "Read-only test double.");
+
+    public NvmlWriteResult SetFanSpeedPercent(uint fanIndex, uint speedPercent, uint deviceIndex = 0) =>
+        new(false, 3, true, false, "Read-only test double.");
+
+    public NvmlWriteResult SetDefaultFanSpeed(uint fanIndex, uint deviceIndex = 0) =>
+        new(false, 3, true, false, "Read-only test double.");
 
     public void Dispose()
     {

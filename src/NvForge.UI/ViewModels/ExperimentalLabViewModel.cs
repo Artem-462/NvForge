@@ -14,7 +14,8 @@ namespace NvForge.UI.ViewModels;
 public enum ExperimentalLabTab
 {
     GpuHealth = 0,
-    AbTweakVerifier = 1
+    AbTweakVerifier = 1,
+    PowerAndFan = 2
 }
 
 public sealed partial class ThrottlePillDisplayItem : ObservableObject
@@ -68,6 +69,7 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsGpuHealthTab))]
     [NotifyPropertyChangedFor(nameof(IsAbVerifierTab))]
+    [NotifyPropertyChangedFor(nameof(IsPowerAndFanTab))]
     private ExperimentalLabTab _activeTab = ExperimentalLabTab.GpuHealth;
 
     [ObservableProperty]
@@ -170,16 +172,20 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
     public ExperimentalLabViewModel(
         NvmlTelemetryService telemetryService,
         BenchmarkVerifierViewModel benchmarkVerifier,
+        PowerFanTuningViewModel powerFanControl,
         ILocalizationService localization,
         IDiagnosticLogger logger,
         Dispatcher? dispatcher = null)
     {
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
         BenchmarkVerifier = benchmarkVerifier ?? throw new ArgumentNullException(nameof(benchmarkVerifier));
+        PowerFanControl = powerFanControl ?? throw new ArgumentNullException(nameof(powerFanControl));
         _localization = localization ?? throw new ArgumentNullException(nameof(localization));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
         BenchmarkVerifier.IsDryRunMode = IsDryRunMode;
+        PowerFanControl.IsDryRunMode = IsDryRunMode;
+        PowerFanControl.PropertyChanged += OnPowerFanControlPropertyChanged;
 
         Dispatcher targetDispatcher = dispatcher ?? Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
         _pollTimer = new DispatcherTimer(DispatcherPriority.Background, targetDispatcher)
@@ -190,10 +196,13 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
     }
 
     public BenchmarkVerifierViewModel BenchmarkVerifier { get; }
+    public PowerFanTuningViewModel PowerFanControl { get; }
     public ObservableCollection<ThrottlePillDisplayItem> ThrottlePills { get; } = [];
 
     public bool IsGpuHealthTab => ActiveTab == ExperimentalLabTab.GpuHealth;
     public bool IsAbVerifierTab => ActiveTab == ExperimentalLabTab.AbTweakVerifier;
+    public bool IsPowerAndFanTab => ActiveTab == ExperimentalLabTab.PowerAndFan;
+    public bool IsCustomFanCurveActive => PowerFanControl.IsLiveFanCurveActive;
 
     public bool IsNvmlUnavailable => !IsNvmlAvailable;
     public bool IsPcieHealthy => PcieHealthStatus == PcieLinkHealthStatus.Healthy;
@@ -251,6 +260,7 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
     partial void OnIsDryRunModeChanged(bool value)
     {
         BenchmarkVerifier.IsDryRunMode = value;
+        PowerFanControl.IsDryRunMode = value;
     }
 
     [RelayCommand]
@@ -296,6 +306,8 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         {
             _pollTimer.Stop();
         }
+
+        PowerFanControl.SetTabVisible(!_disposed && _isViewActive && ActiveTab == ExperimentalLabTab.PowerAndFan);
     }
 
     [RelayCommand]
@@ -318,7 +330,10 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
 
         UpdateSparklineLabels();
         BenchmarkVerifier.RefreshLocalizedTexts();
+        PowerFanControl.RefreshLocalizedTexts();
     }
+
+    public void EnsureSafeHardwareShutdown() => PowerFanControl.EnsureSafeShutdown();
 
     public void Dispose()
     {
@@ -330,8 +345,19 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         _disposed = true;
         _pollTimer.Stop();
         _pollTimer.Tick -= OnPollTimerTick;
-        _telemetryService.Dispose();
+        PowerFanControl.PropertyChanged -= OnPowerFanControlPropertyChanged;
+        // Restore hardware Auto fan control before shutting down NVML in telemetry service.
+        PowerFanControl.Dispose();
         BenchmarkVerifier.Dispose();
+        _telemetryService.Dispose();
+    }
+
+    private void OnPowerFanControlPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PowerFanTuningViewModel.IsLiveFanCurveActive))
+        {
+            OnPropertyChanged(nameof(IsCustomFanCurveActive));
+        }
     }
 
     private void OnPollTimerTick(object? sender, EventArgs e)

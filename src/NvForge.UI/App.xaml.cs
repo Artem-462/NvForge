@@ -6,6 +6,7 @@ using NvForge.Core;
 using NvForge.Core.DriverCatalog;
 using NvForge.Core.Experimental;
 using NvForge.Core.Experimental.Benchmarking;
+using NvForge.Core.Experimental.Tuning;
 using NvForge.Core.Infrastructure;
 using NvForge.Core.Localization;
 using NvForge.Core.Logging;
@@ -109,6 +110,7 @@ public partial class App : Application
         var gameProfileService = new GameProfileService(_nvApiDrsClient, tweakSnapshotService, _logger);
 
         var nvmlTelemetryService = new NvmlTelemetryService(nvmlClient);
+        var gpuTuningService = new GpuTuningService(nvmlClient, privilegeChecker, _logger);
         var presentMonCsvParser = new PresentMonCsvParser(_logger);
         var presentMonCaptureService = new PresentMonCaptureService(
             commandRunner,
@@ -181,9 +183,18 @@ public partial class App : Application
             _logger,
             presentMonProvisioningService);
 
+        var powerFanTuningVm = new PowerFanTuningViewModel(
+            gpuTuningService,
+            nvmlTelemetryService,
+            privilegeChecker,
+            localization,
+            _logger,
+            Dispatcher);
+
         var experimentalLabVm = new ExperimentalLabViewModel(
             nvmlTelemetryService,
             benchmarkVerifierVm,
+            powerFanTuningVm,
             localization,
             _logger,
             Dispatcher);
