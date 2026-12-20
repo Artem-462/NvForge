@@ -112,10 +112,11 @@ public sealed partial class PresentMonCaptureService
 
         var searchDirs = new List<string>
         {
+            Path.Combine(_env.LocalAppData, "NvForge", "Tools", "PresentMon"),
+            Path.Combine(_env.LocalAppData, "NvForge", "Tools"),
             Path.Combine(_env.ProgramFiles, "Intel", "PresentMon"),
             Path.Combine(_env.ProgramFiles, "PresentMon"),
-            Path.Combine(_env.LocalAppData, "PresentMon"),
-            Path.Combine(_env.LocalAppData, "NvForge", "Tools")
+            Path.Combine(_env.LocalAppData, "PresentMon")
         };
 
         if (!string.IsNullOrWhiteSpace(_env.PathEnvironmentVariable))
@@ -138,7 +139,7 @@ public sealed partial class PresentMonCaptureService
             }
 
             IReadOnlyList<string> matches = _fileSystem.EnumerateFiles(dir, "PresentMon*.exe", recursive: false);
-            foreach (string match in matches)
+            foreach (string match in matches.OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
             {
                 (bool isValid, _) = ValidateExecutablePath(match);
                 if (isValid && _fileSystem.FileExists(match))

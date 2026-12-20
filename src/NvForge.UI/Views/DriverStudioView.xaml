@@ -947,34 +947,76 @@
                             </Grid>
 
                             <!-- 7-Zip Status & Picker -->
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="175" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="{loc:Loc Stripper_SevenZipLabel}" VerticalAlignment="Center" Foreground="{DynamicResource NvTextMutedBrush}" />
-                                <TextBlock Grid.Column="1"
-                                           Text="{Binding SevenZipStatusText}"
-                                           FontFamily="{StaticResource NvMonoFont}"
-                                           FontSize="11.5"
-                                           VerticalAlignment="Center"
-                                           TextWrapping="Wrap"
-                                           Margin="0,0,8,0" />
-                                <ui:Button Grid.Column="2" Command="{Binding BrowseSevenZipCommand}" Appearance="Secondary" Margin="0,0,8,0">
-                                    <TextBlock Text="{loc:Loc Stripper_BrowseSevenZipButton}" />
-                                </ui:Button>
-                                <ui:Button Grid.Column="3"
-                                           Command="{Binding OpenSevenZipWebsiteCommand}"
-                                           Appearance="Secondary"
-                                           Visibility="{Binding IsSevenZipMissing, Converter={StaticResource BoolToVis}}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="14" Margin="0,0,6,0" />
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="175" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{loc:Loc Stripper_SevenZipLabel}" VerticalAlignment="Center" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding SevenZipStatusText}"
+                                               FontFamily="{StaticResource NvMonoFont}"
+                                               FontSize="11.5"
+                                               VerticalAlignment="Center"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,8,0" />
+                                    <ui:Button Grid.Column="2"
+                                               Command="{Binding BrowseSevenZipCommand}"
+                                               IsEnabled="{Binding IsNotDownloadingSevenZip}"
+                                               Appearance="Secondary"
+                                               Margin="0,0,8,0">
+                                        <TextBlock Text="{loc:Loc Stripper_BrowseSevenZipButton}" />
+                                    </ui:Button>
+                                    <ui:Button Grid.Column="3"
+                                               Command="{Binding DownloadSevenZipCommand}"
+                                               IsEnabled="{Binding IsNotDownloadingSevenZip}"
+                                               Appearance="Secondary"
+                                               Margin="0,0,8,0">
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="14" Margin="0,0,6,0" />
+                                            <TextBlock Text="{Binding DownloadSevenZipButtonText}" />
+                                        </StackPanel>
+                                    </ui:Button>
+                                    <ui:Button Grid.Column="4"
+                                               Command="{Binding OpenSevenZipWebsiteCommand}"
+                                               Appearance="Secondary"
+                                               Visibility="{Binding IsSevenZipMissing, Converter={StaticResource BoolToVis}}">
                                         <TextBlock Text="7-zip.org" />
-                                    </StackPanel>
-                                </ui:Button>
-                            </Grid>
+                                    </ui:Button>
+                                </Grid>
+
+                                <!-- Inline 7-Zip Download Progress -->
+                                <Grid Margin="175,8,0,0"
+                                      Visibility="{Binding IsDownloadingSevenZip, Converter={StaticResource BoolToVis}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ProgressBar Grid.Column="0"
+                                                 Style="{StaticResource NvMeterBarStyle}"
+                                                 Value="{Binding SevenZipDownloadProgressPercent, Mode=OneWay}"
+                                                 VerticalAlignment="Center"
+                                                 Margin="0,0,10,0" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding SevenZipDownloadProgressText}"
+                                               FontFamily="{StaticResource NvMonoFont}"
+                                               FontSize="11.5"
+                                               Foreground="{DynamicResource NvTextMutedBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,10,0" />
+                                    <ui:Button Grid.Column="2"
+                                               Command="{Binding CancelSevenZipDownloadCommand}"
+                                               Appearance="Secondary"
+                                               Padding="9,3">
+                                        <TextBlock Text="{loc:Loc ToolDl_CancelButton}" FontSize="11.5" />
+                                    </ui:Button>
+                                </Grid>
+                            </StackPanel>
                         </StackPanel>
                     </ui:Card>
 

@@ -10,8 +10,10 @@ using NvForge.Core.Infrastructure;
 using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Services;
+using NvForge.Core.Tools;
 using NvForge.Core.Tweaks;
 using NvForge.Core.Tweaks.GameProfiles;
+using NvForge.Core.Updates;
 using NvForge.UI.Localization;
 using NvForge.UI.Theming;
 using NvForge.UI.ViewModels;
@@ -138,6 +140,9 @@ public partial class App : Application
 
         var catalogService = new NvidiaDriverCatalogService(_catalogHttpClient, _logger);
         var downloadService = new NvidiaDriverDownloadService(_downloadHttpClient, envProvider, _logger);
+        var appUpdateService = new AppUpdateService(_catalogHttpClient, _logger, appVersion);
+        var sevenZipProvisioningService = new SevenZipProvisioningService(_downloadHttpClient, commandRunner, envProvider, _logger);
+        var presentMonProvisioningService = new PresentMonProvisioningService(_downloadHttpClient, envProvider, _logger);
 
         var driverStudioVm = new DriverStudioViewModel(
             purgeService,
@@ -149,7 +154,9 @@ public partial class App : Application
             bootModeProvider,
             privilegeChecker,
             localization,
-            _logger);
+            _logger,
+            sevenZipProvisioningService,
+            settingsService);
 
         var gameProfilesVm = new GameProfilesViewModel(
             gameDiscoveryService,
@@ -171,7 +178,8 @@ public partial class App : Application
             shellLauncher,
             privilegeChecker,
             localization,
-            _logger);
+            _logger,
+            presentMonProvisioningService);
 
         var experimentalLabVm = new ExperimentalLabViewModel(
             nvmlTelemetryService,
@@ -188,7 +196,9 @@ public partial class App : Application
             settingsService,
             _logger,
             localization,
-            Dispatcher);
+            Dispatcher,
+            appUpdateService,
+            shellLauncher);
 
         DispatcherUnhandledException += (_, args) =>
         {

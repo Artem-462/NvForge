@@ -608,6 +608,7 @@
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
 
                                     <!-- Row 0: Executable Locator -->
@@ -639,23 +640,66 @@
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                            <ui:Button Command="{Binding BrowsePresentMonCommand}" Appearance="Secondary" Padding="10,4" Margin="0,0,6,0">
+                                            <ui:Button Command="{Binding BrowsePresentMonCommand}"
+                                                       IsEnabled="{Binding IsNotDownloadingPresentMon}"
+                                                       Appearance="Secondary"
+                                                       Padding="10,4"
+                                                       Margin="0,0,6,0">
                                                 <StackPanel Orientation="Horizontal">
                                                     <ui:SymbolIcon Symbol="FolderOpen24" FontSize="13" Margin="0,0,6,0" />
                                                     <TextBlock Text="{loc:Loc Bench_LocatePresentMonButton}" FontSize="12" />
                                                 </StackPanel>
                                             </ui:Button>
-                                            <ui:Button Command="{Binding OpenPresentMonReleasesCommand}" Appearance="Secondary" Padding="10,4">
+                                            <ui:Button Command="{Binding DownloadPresentMonCommand}"
+                                                       IsEnabled="{Binding IsNotDownloadingPresentMon}"
+                                                       Appearance="Secondary"
+                                                       Padding="10,4"
+                                                       Margin="0,0,6,0">
                                                 <StackPanel Orientation="Horizontal">
                                                     <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="13" Margin="0,0,6,0" />
+                                                    <TextBlock Text="{Binding DownloadPresentMonButtonText}" FontSize="12" />
+                                                </StackPanel>
+                                            </ui:Button>
+                                            <ui:Button Command="{Binding OpenPresentMonReleasesCommand}" Appearance="Secondary" Padding="10,4">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:SymbolIcon Symbol="Open24" FontSize="13" Margin="0,0,6,0" />
                                                     <TextBlock Text="{loc:Loc Bench_IntelReleasesButton}" FontSize="12" />
                                                 </StackPanel>
                                             </ui:Button>
                                         </StackPanel>
                                     </Grid>
 
-                                    <!-- Row 1: Duration & Process Filter -->
-                                    <Grid Grid.Row="1">
+                                    <!-- Row 1: Inline PresentMon Download Progress -->
+                                    <Grid Grid.Row="1"
+                                          Margin="0,0,0,8"
+                                          Visibility="{Binding IsDownloadingPresentMon, Converter={StaticResource BoolToVis}}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ProgressBar Grid.Column="0"
+                                                     Style="{StaticResource NvMeterBarStyle}"
+                                                     Value="{Binding PresentMonDownloadProgressPercent, Mode=OneWay}"
+                                                     VerticalAlignment="Center"
+                                                     Margin="0,0,10,0" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding PresentMonDownloadProgressText}"
+                                                   FontFamily="{StaticResource NvMonoFont}"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource NvTextMutedBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,10,0" />
+                                        <ui:Button Grid.Column="2"
+                                                   Command="{Binding CancelPresentMonDownloadCommand}"
+                                                   Appearance="Secondary"
+                                                   Padding="9,3">
+                                            <TextBlock Text="{loc:Loc ToolDl_CancelButton}" FontSize="11.5" />
+                                        </ui:Button>
+                                    </Grid>
+
+                                    <!-- Row 2: Duration & Process Filter -->
+                                    <Grid Grid.Row="2">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />

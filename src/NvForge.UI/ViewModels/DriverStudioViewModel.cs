@@ -10,6 +10,7 @@ using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Core.Services;
+using NvForge.Core.Tools;
 
 namespace NvForge.UI.ViewModels;
 
@@ -30,6 +31,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     private readonly CacheCleanerService _cacheService;
     private readonly INvidiaDriverCatalogService _catalogService;
     private readonly INvidiaDriverDownloadService _downloadService;
+    private readonly ISevenZipProvisioningService? _sevenZipProvisioningService;
+    private readonly AppSettingsService? _settingsService;
     private readonly IShellLauncher _shellLauncher;
     private readonly IBootModeProvider _bootModeProvider;
     private readonly IPrivilegeChecker _privilegeChecker;
@@ -44,11 +47,14 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     private CancellationTokenSource? _lookupCts;
     private CancellationTokenSource? _manualProductsCts;
     private CancellationTokenSource? _downloadCts;
+    private CancellationTokenSource? _sevenZipCts;
     private bool _suppressSeriesChangedProductLoad;
     private string? _downloadStatusKey;
     private object[] _downloadStatusArgs = [];
     private string? _driverFinderStatusKey;
     private object[] _driverFinderStatusArgs = [];
+    private string? _stripperStatusKey;
+    private object[] _stripperStatusArgs = [];
     private bool _disposed;
 
     public event EventHandler? DriverLookupStateChanged;
@@ -66,6 +72,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [NotifyPropertyChangedFor(nameof(BuildCleanInstallerButtonText))]
     [NotifyPropertyChangedFor(nameof(CleanCachesButtonText))]
     [NotifyPropertyChangedFor(nameof(DownloadDriverButtonText))]
+    [NotifyPropertyChangedFor(nameof(DownloadSevenZipButtonText))]
     private bool _isDryRunMode = true;
 
     // --- Tab A: NvPurge State ---
@@ -144,6 +151,16 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [NotifyPropertyChangedFor(nameof(IsSevenZipMissing))]
     [NotifyPropertyChangedFor(nameof(SevenZipStatusText))]
     private bool _isSevenZipDetected;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotDownloadingSevenZip))]
+    private bool _isDownloadingSevenZip;
+
+    [ObservableProperty]
+    private double _sevenZipDownloadProgressPercent;
+
+    [ObservableProperty]
+    private string _sevenZipDownloadProgressText = string.Empty;
 
     [ObservableProperty]
     private bool _isStripperBusy;
@@ -269,7 +286,9 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         IBootModeProvider bootModeProvider,
         IPrivilegeChecker privilegeChecker,
         ILocalizationService localization,
-        IDiagnosticLogger logger)
+        IDiagnosticLogger logger,
+        ISevenZipProvisioningService? sevenZipProvisioningService = null,
+        AppSettingsService? settingsService = null)
     {
         _purgeService = purgeService ?? throw new ArgumentNullException(nameof(purgeService));
         _stripperService = stripperService ?? throw new ArgumentNullException(nameof(stripperService));
@@ -281,6 +300,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         _privilegeChecker = privilegeChecker ?? throw new ArgumentNullException(nameof(privilegeChecker));
         _localization = localization ?? throw new ArgumentNullException(nameof(localization));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _sevenZipProvisioningService = sevenZipProvisioningService;
+        _settingsService = settingsService;
 
         DriverChannelOptions =
         [
@@ -320,6 +341,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     public bool ShowNormalBootOverrideGate => IsNormalBootMode && IsLiveMode;
     public bool IsNonAdmin => !IsAdministrator;
     public bool IsSevenZipMissing => !IsSevenZipDetected;
+    public bool IsNotDownloadingSevenZip => !IsDownloadingSevenZip;
+    public bool CanDownloadSevenZip => _sevenZipProvisioningService is not null;
     public bool HasInstallerSelected => !string.IsNullOrWhiteSpace(SelectedInstallerPath);
     public bool HasSanitizedCfgPreview => !string.IsNullOrWhiteSpace(SanitizedSetupCfgPreview);
     public bool HasBuiltOutput => !string.IsNullOrWhiteSpace(BuiltOutputDirectory);
@@ -362,6 +385,10 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     public string SevenZipStatusText => IsSevenZipDetected
         ? _localization.Format("Stripper_SevenZipFound", SevenZipPath)
         : _localization.GetString("Stripper_SevenZipMissing");
+
+    public string DownloadSevenZipButtonText => IsDryRunMode
+        ? _localization.GetString("Stripper_DownloadSevenZipDryRunButton")
+        : _localization.GetString("Stripper_DownloadSevenZipButton");
 
     public string TotalCacheFileCountDisplay =>
         _localization.Format("Cache_TotalFilesFormat", TotalCacheFileCount);
@@ -744,8 +771,99 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         {
             SevenZipPath = dialog.FileName;
             IsSevenZipDetected = true;
+            SaveSevenZipPathSetting(SevenZipPath);
             _logger.LogInfo("DriverStripper", $"Selected 7-Zip executable: '{SevenZipPath}'.");
         }
+    }
+
+    [RelayCommand]
+    private async Task DownloadSevenZipAsync()
+    {
+        if (IsDownloadingSevenZip || _sevenZipProvisioningService is null)
+        {
+            return;
+        }
+
+        _sevenZipCts?.Cancel();
+        _sevenZipCts?.Dispose();
+        _sevenZipCts = new CancellationTokenSource();
+        CancellationToken ct = _sevenZipCts.Token;
+
+        IsDownloadingSevenZip = true;
+        SevenZipDownloadProgressPercent = 0;
+        SevenZipDownloadProgressText = _localization.GetString("ToolDl_StageDownloading");
+
+        try
+        {
+            var progress = new Progress<ToolDownloadProgress>(p =>
+            {
+                SevenZipDownloadProgressPercent = p.Percentage;
+                string stageText = p.Stage switch
+                {
+                    "verifying" => _localization.GetString("ToolDl_StageVerifying"),
+                    "extracting" => _localization.GetString("ToolDl_StageExtracting"),
+                    _ => _localization.GetString("ToolDl_StageDownloading")
+                };
+                SevenZipDownloadProgressText = p.TotalBytes is > 0
+                    ? $"{stageText} ({p.Percentage:F0}%)"
+                    : stageText;
+            });
+
+            ToolProvisioningResult result = await _sevenZipProvisioningService
+                .ProvisionAsync(IsDryRunMode, progress, ct);
+
+            if (result.WasDryRun)
+            {
+                SetStripperStatus("ToolDl_SevenZipDryRunSuccess", isError: false, result.Version, result.ExecutablePath);
+                return;
+            }
+
+            if (result.WasCancelled)
+            {
+                SetStripperStatus("ToolDl_Cancelled", isError: false);
+                return;
+            }
+
+            if (!result.Succeeded)
+            {
+                if (!string.IsNullOrWhiteSpace(result.ErrorLocalizationKey))
+                {
+                    SetStripperStatus(result.ErrorLocalizationKey, isError: true);
+                }
+                else
+                {
+                    SetStripperRawStatus(result.ErrorMessage, isError: true);
+                }
+
+                return;
+            }
+
+            SevenZipPath = result.ExecutablePath;
+            IsSevenZipDetected = true;
+            SaveSevenZipPathSetting(SevenZipPath);
+            SetStripperStatus("ToolDl_SevenZipLiveSuccess", isError: false, result.Version, result.ExecutablePath);
+        }
+        catch (OperationCanceledException)
+        {
+            SetStripperStatus("ToolDl_Cancelled", isError: false);
+        }
+        catch (Exception ex)
+        {
+            SetStripperRawStatus(ex.Message, isError: true);
+            _logger.LogError("ToolProvisioning.7Zip", $"Unexpected error: {ex.Message}");
+        }
+        finally
+        {
+            IsDownloadingSevenZip = false;
+            SevenZipDownloadProgressPercent = 0;
+            SevenZipDownloadProgressText = string.Empty;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelSevenZipDownload()
+    {
+        _sevenZipCts?.Cancel();
     }
 
     [RelayCommand]
@@ -1336,6 +1454,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(BuildCleanInstallerButtonText));
         OnPropertyChanged(nameof(CleanCachesButtonText));
         OnPropertyChanged(nameof(SevenZipStatusText));
+        OnPropertyChanged(nameof(DownloadSevenZipButtonText));
         OnPropertyChanged(nameof(TotalCacheFileCountDisplay));
         OnPropertyChanged(nameof(DownloadDriverButtonText));
         OnPropertyChanged(nameof(DriverLookupBadgesDisplay));
@@ -1374,6 +1493,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         _manualProductsCts?.Dispose();
         _downloadCts?.Cancel();
         _downloadCts?.Dispose();
+        _sevenZipCts?.Cancel();
+        _sevenZipCts?.Dispose();
     }
 
     private void OnLocalizationLanguageChanged(object? sender, EventArgs e)
@@ -1439,6 +1560,44 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
                 ? _localization.Format(_driverFinderStatusKey, _driverFinderStatusArgs)
                 : _localization.GetString(_driverFinderStatusKey);
         }
+
+        if (HasStripperStatusMessage && !string.IsNullOrWhiteSpace(_stripperStatusKey))
+        {
+            StripperStatusMessage = _stripperStatusArgs.Length > 0
+                ? _localization.Format(_stripperStatusKey, _stripperStatusArgs)
+                : _localization.GetString(_stripperStatusKey);
+        }
+    }
+
+    private void SetStripperStatus(string key, bool isError, params object[] args)
+    {
+        _stripperStatusKey = key;
+        _stripperStatusArgs = args;
+        StripperStatusMessage = args.Length > 0
+            ? _localization.Format(key, args)
+            : _localization.GetString(key);
+        HasStripperStatusMessage = true;
+        IsStripperStatusError = isError;
+    }
+
+    private void SetStripperRawStatus(string message, bool isError)
+    {
+        _stripperStatusKey = null;
+        _stripperStatusArgs = [];
+        StripperStatusMessage = message;
+        HasStripperStatusMessage = !string.IsNullOrWhiteSpace(message);
+        IsStripperStatusError = isError;
+    }
+
+    private void SaveSevenZipPathSetting(string path)
+    {
+        if (_settingsService is null)
+        {
+            return;
+        }
+
+        AppSettings current = _settingsService.Load();
+        _settingsService.Save(current with { SchemaVersion = 1, SevenZipPath = path });
     }
 
     private async Task EnsureManualSeriesLoadedAsync(
@@ -1574,7 +1733,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
     private void RefreshSevenZipDetection()
     {
-        string? detected = _stripperService.DetectSevenZipPath();
+        string? savedPath = _settingsService?.Load().SevenZipPath;
+        string? detected = _stripperService.DetectSevenZipPath(savedPath);
         if (!string.IsNullOrWhiteSpace(detected))
         {
             SevenZipPath = detected;

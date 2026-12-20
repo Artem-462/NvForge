@@ -88,10 +88,16 @@ public sealed class DriverStripperService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public string? DetectSevenZipPath()
+    public string? DetectSevenZipPath(string? savedPath = null)
     {
+        if (!string.IsNullOrWhiteSpace(savedPath) && _fileSystem.FileExists(savedPath.Trim()))
+        {
+            return savedPath.Trim();
+        }
+
         var candidates = new List<string>
         {
+            Path.Combine(_env.LocalAppData, "NvForge", "Tools", "7-Zip", "7z.exe"),
             Path.Combine(_env.ProgramFiles, "7-Zip", "7z.exe"),
             Path.Combine(_env.ProgramFiles, "7-Zip", "7za.exe"),
             Path.Combine(_env.ProgramFilesX86, "7-Zip", "7z.exe"),

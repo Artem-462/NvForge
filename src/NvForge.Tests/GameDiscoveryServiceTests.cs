@@ -213,4 +213,67 @@ public sealed class GameDiscoveryServiceTests : IDisposable
         IReadOnlyList<DiscoveredGame> all = service.DiscoverAllGames();
         Assert.Empty(all);
     }
+
+    [Fact]
+    public void DiscoverSteamGames_StaleRegistryPathWithoutSteamApps_ReturnsEmptyWithoutThrowing()
+    {
+        string staleDir = Path.Combine(_sandboxRoot, "HijackedOrStaleSteamPath");
+        Directory.CreateDirectory(staleDir);
+        File.WriteAllText(Path.Combine(staleDir, "unrelated.txt"), "stale");
+
+        var reg = new FakeRegistryOperator();
+        reg.SeedValue(RegistryHiveKind.CurrentUser, @"Software\Valve\Steam", "SteamPath", staleDir);
+
+        var service = new GameDiscoveryService(
+            reg,
+            new WindowsFileSystemOperator(),
+            _env,
+            new DiagnosticLogger());
+
+        IReadOnlyList<DiscoveredGame> games = service.DiscoverSteamGames();
+        Assert.Empty(games);
+    }
+
+    [Fact]
+    public void DiscoverAllGames_NestedSubfolderExeBeatsLauncherAndDeduplicatesCaseInsensitiveCustomEntry()
+    {
+        string steamRoot = Path.Combine(_sandboxRoot, "SteamNested");
+        string steamApps = Path.Combine(steamRoot, "steamapps");
+        string gameRoot = Path.Combine(steamApps, "common", "Stellar Odyssey");
+        string redistDir = Path.Combine(gameRoot, "_CommonRedist", "vcredist");
+        string binDir = Path.Combine(gameRoot, "StellarOdyssey", "Binaries", "Win64");
+
+        Directory.CreateDirectory(steamApps);
+        Directory.CreateDirectory(redistDir);
+        Directory.CreateDirectory(binDir);
+
+        File.WriteAllText(Path.Combine(gameRoot, "Launcher.exe"), "");
+        File.WriteAllText(Path.Combine(redistDir, "HelperTool.exe"), "");
+        File.WriteAllText(Path.Combine(binDir, "StellarOdyssey-Win64-Shipping.exe"), "");
+
+        File.WriteAllText(Path.Combine(steamApps, "appmanifest_123456.acf"), """
+            "AppState"
+            {
+                "appid"         "123456"
+                "name"          "Stellar Odyssey"
+                "installdir"    "Stellar Odyssey"
+            }
+            """);
+
+        var reg = new FakeRegistryOperator();
+        reg.SeedValue(RegistryHiveKind.CurrentUser, @"Software\Valve\Steam", "SteamPath", steamRoot);
+
+        var service = new GameDiscoveryService(reg, new WindowsFileSystemOperator(), _env, new DiagnosticLogger());
+
+        // Add custom entry with mixed casing matching the Steam executable.
+        Assert.True(service.AddCustomGame(
+            @"E:\Backups\StellarOdyssey\STELLARODYSSEY-WIN64-SHIPPING.EXE",
+            "Stellar Odyssey Manual Copy").Succeeded);
+
+        IReadOnlyList<DiscoveredGame> all = service.DiscoverAllGames();
+        Assert.Single(all);
+        Assert.Equal("Stellar Odyssey", all[0].Name);
+        Assert.Equal("stellarodyssey-win64-shipping.exe", all[0].ExecutableName);
+        Assert.Equal(GameSource.Steam, all[0].Source);
+    }
 }

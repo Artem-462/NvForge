@@ -1,5 +1,6 @@
 using NvForge.Core.Abstractions;
 using NvForge.Core.Infrastructure;
+using NvForge.Core.Logging;
 using NvForge.Core.Tweaks;
 using NvForge.Core.Tweaks.GameProfiles;
 using Xunit;
@@ -178,5 +179,54 @@ public sealed class NipProfileSerializerTests : IDisposable
         NipParseResult result = NipProfileSerializer.ParseFromFile(bigPath, new WindowsFileSystemOperator());
         Assert.False(result.IsValid);
         Assert.Contains("maximum allowed size", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void MultiSettingExportAndRoundTripImport_PreservesPowerFpsLimitAndAnisotropicFiltering()
+    {
+        var env = new SandboxEnvironmentPathProvider(_sandboxRoot);
+        Directory.CreateDirectory(env.ProgramData);
+        Directory.CreateDirectory(env.LocalAppData);
+        Directory.CreateDirectory(env.TempDirectory);
+
+        string drsDir = Path.Combine(env.ProgramData, "NVIDIA Corporation", "Drs");
+        Directory.CreateDirectory(drsDir);
+        File.WriteAllBytes(Path.Combine(drsDir, "nvdrsdb0.bin"), [0x01, 0x02]);
+
+        var sourceDrs = new FakeNvApiDrsClient();
+        var snapshots = new TweakSnapshotService(new WindowsFileSystemOperator(), env, new DiagnosticLogger());
+        var exporter = new GameProfileService(sourceDrs, snapshots, new DiagnosticLogger());
+
+        var game = new DiscoveredGame
+        {
+            Name = "Witcher 3",
+            ExecutableName = "witcher3.exe",
+            Source = GameSource.Steam
+        };
+
+        var desired = new GameProfileDesiredSettings
+        {
+            PowerManagement = GamePowerManagementOption.PreferMaximumPerformance,
+            FrameRateLimitFps = 120,
+            AnisotropicFiltering = GameAnisotropicFilteringOption.X16
+        };
+
+        NipProfileDocument exportedDoc = exporter.BuildExportDocument(game, currentState: null, desired);
+        string xml = NipProfileSerializer.Serialize(exportedDoc);
+
+        NipParseResult parsed = NipProfileSerializer.Parse(xml);
+        Assert.True(parsed.IsValid, parsed.ErrorMessage);
+        Assert.Single(parsed.Profiles);
+
+        var targetDrs = new FakeNvApiDrsClient();
+        var importer = new GameProfileService(targetDrs, snapshots, new DiagnosticLogger());
+        NipImportResult importResult = importer.ImportNipProfiles(parsed.Profiles, isDryRun: false);
+
+        Assert.True(importResult.Succeeded, importResult.SummaryMessage);
+        Assert.Equal(1, importResult.ProfilesApplied);
+        Assert.Equal(NvApiDrsSettingIds.PowerModePreferMax, targetDrs.GetProfileSetting("witcher3.exe", NvApiDrsSettingIds.PowerManagementMode)?.DwordValue);
+        Assert.Equal(120u, targetDrs.GetProfileSetting("witcher3.exe", NvApiDrsSettingIds.FrameRateLimiterV3)?.DwordValue);
+        Assert.Equal(NvApiDrsSettingIds.AnisoSelectorUser, targetDrs.GetProfileSetting("witcher3.exe", NvApiDrsSettingIds.AnisoModeSelector)?.DwordValue);
+        Assert.Equal(NvApiDrsSettingIds.AnisoLevel16x, targetDrs.GetProfileSetting("witcher3.exe", NvApiDrsSettingIds.AnisoModeLevel)?.DwordValue);
     }
 }

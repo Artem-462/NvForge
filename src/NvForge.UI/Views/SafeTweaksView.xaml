@@ -695,7 +695,13 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Left Panel: Game Selector -->
-                <ui:Card Grid.Column="0" VerticalAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="14,12">
+                <Border Grid.Column="0"
+                        CornerRadius="8"
+                        Padding="14,12"
+                        VerticalAlignment="Stretch"
+                        Background="{DynamicResource NvCardBrush}"
+                        BorderBrush="{DynamicResource NvBorderBrush}"
+                        BorderThickness="1">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -737,10 +743,12 @@
                         </Grid>
 
                         <!-- Search Filter -->
-                        <TextBox Grid.Row="1"
-                                 Text="{Binding SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 ToolTip="{loc:Loc GameProf_SearchHint}"
-                                 Margin="0,0,0,6" />
+                        <ui:TextBox Grid.Row="1"
+                                    Text="{Binding SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                    PlaceholderText="{loc:Loc GameProf_SearchHint}"
+                                    ToolTip="{loc:Loc GameProf_SearchHint}"
+                                    ClearButtonEnabled="True"
+                                    Margin="0,0,0,6" />
 
                         <Grid Grid.Row="2" Margin="0,0,0,8">
                             <TextBlock Text="{Binding GamesCountSummary}"
@@ -882,13 +890,18 @@
                                        TextAlignment="Center" />
                         </StackPanel>
                     </Grid>
-                </ui:Card>
+                </Border>
 
                 <!-- Right Panel: Profile Editor -->
                 <Grid Grid.Column="2">
                     <!-- Placeholder when no game selected -->
-                    <ui:Card VerticalAlignment="Top"
-                             Visibility="{Binding NoGameSelected, Converter={StaticResource BoolToVis}}">
+                    <Border CornerRadius="8"
+                            Padding="16,14"
+                            VerticalAlignment="Top"
+                            Background="{DynamicResource NvCardBrush}"
+                            BorderBrush="{DynamicResource NvBorderBrush}"
+                            BorderThickness="1"
+                            Visibility="{Binding NoGameSelected, Converter={StaticResource BoolToVis}}">
                         <StackPanel HorizontalAlignment="Center" Margin="20,24">
                             <ui:SymbolIcon Symbol="Settings24" FontSize="28" Foreground="{DynamicResource NvTextMutedBrush}" HorizontalAlignment="Center" Margin="0,0,0,8" />
                             <TextBlock Text="{loc:Loc GameProf_SelectGameHint}"
@@ -897,15 +910,20 @@
                                        TextAlignment="Center"
                                        TextWrapping="Wrap" />
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
                     <!-- Active Game Profile Editor -->
                     <ScrollViewer VerticalScrollBarVisibility="Auto"
                                   Visibility="{Binding HasSelectedGame, Converter={StaticResource BoolToVis}}">
-                        <StackPanel>
+                        <StackPanel Margin="0,0,14,0">
 
                             <!-- Game Header & Actions -->
-                            <ui:Card Margin="0,0,0,12">
+                            <Border CornerRadius="8"
+                                    Padding="16,14"
+                                    Margin="0,0,0,12"
+                                    Background="{DynamicResource NvCardBrush}"
+                                    BorderBrush="{DynamicResource NvBorderBrush}"
+                                    BorderThickness="1">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
@@ -1004,7 +1022,7 @@
                                         </ui:Button>
                                     </WrapPanel>
                                 </StackPanel>
-                            </ui:Card>
+                            </Border>
 
                             <!-- Pending .nip Import Preview Confirmation Card -->
                             <Border CornerRadius="6"
@@ -1040,7 +1058,12 @@
                             </Border>
 
                             <!-- Setting 1: Power Management Mode -->
-                            <ui:Card Margin="0,0,0,10">
+                            <Border CornerRadius="8"
+                                    Padding="16,14"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardBrush}"
+                                    BorderBrush="{DynamicResource NvBorderBrush}"
+                                    BorderThickness="1">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1055,7 +1078,7 @@
                                             <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
                                             <TextBlock Text="{Binding CurrentPowerDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
                                         </StackPanel>
-                                        <ComboBox MinWidth="260"
+                                        <ComboBox MinWidth="290"
                                                   IsEnabled="{Binding IsNvApiAvailable}"
                                                   ItemsSource="{Binding PowerOptions}"
                                                   DisplayMemberPath="Label"
@@ -1063,10 +1086,15 @@
                                                   SelectedValue="{Binding SelectedPowerManagement, Mode=TwoWay}" />
                                     </StackPanel>
                                 </Grid>
-                            </ui:Card>
+                            </Border>
 
                             <!-- Setting 2: Frame Rate Limiter V3 -->
-                            <ui:Card Margin="0,0,0,10">
+                            <Border CornerRadius="8"
+                                    Padding="16,14"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardBrush}"
+                                    BorderBrush="{DynamicResource NvBorderBrush}"
+                                    BorderThickness="1">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1106,7 +1134,7 @@
                                             <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
                                             <TextBlock Text="{Binding CurrentFpsDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
                                         </StackPanel>
-                                        <ComboBox MinWidth="260"
+                                        <ComboBox MinWidth="290"
                                                   IsEnabled="{Binding IsNvApiAvailable}"
                                                   ItemsSource="{Binding FrameRateModeOptions}"
                                                   DisplayMemberPath="Label"
@@ -1125,10 +1153,15 @@
                                         </StackPanel>
                                     </StackPanel>
                                 </Grid>
-                            </ui:Card>
+                            </Border>
 
                             <!-- Setting 3: Low Latency Mode -->
-                            <ui:Card Margin="0,0,0,10">
+                            <Border CornerRadius="8"
+                                    Padding="16,14"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardBrush}"
+                                    BorderBrush="{DynamicResource NvBorderBrush}"
+                                    BorderThickness="1">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1143,7 +1176,7 @@
                                             <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
                                             <TextBlock Text="{Binding CurrentLowLatencyDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
                                         </StackPanel>
-                                        <ComboBox MinWidth="260"
+                                        <ComboBox MinWidth="290"
                                                   IsEnabled="{Binding IsNvApiAvailable}"
                                                   ItemsSource="{Binding LowLatencyOptions}"
                                                   DisplayMemberPath="Label"
@@ -1151,10 +1184,15 @@
                                                   SelectedValue="{Binding SelectedLowLatency, Mode=TwoWay}" />
                                     </StackPanel>
                                 </Grid>
-                            </ui:Card>
+                            </Border>
 
                             <!-- Setting 4: Anisotropic Filtering -->
-                            <ui:Card Margin="0,0,0,10">
+                            <Border CornerRadius="8"
+                                    Padding="16,14"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardBrush}"
+                                    BorderBrush="{DynamicResource NvBorderBrush}"
+                                    BorderThickness="1">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1169,7 +1207,7 @@
                                             <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
                                             <TextBlock Text="{Binding CurrentAnisoDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
                                         </StackPanel>
-                                        <ComboBox MinWidth="260"
+                                        <ComboBox MinWidth="290"
                                                   IsEnabled="{Binding IsNvApiAvailable}"
                                                   ItemsSource="{Binding AnisoOptions}"
                                                   DisplayMemberPath="Label"
@@ -1177,10 +1215,15 @@
                                                   SelectedValue="{Binding SelectedAnisotropicFiltering, Mode=TwoWay}" />
                                     </StackPanel>
                                 </Grid>
-                            </ui:Card>
+                            </Border>
 
                             <!-- Setting 5: Vertical Sync -->
-                            <ui:Card Margin="0,0,0,10">
+                            <Border CornerRadius="8"
+                                    Padding="16,14"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardBrush}"
+                                    BorderBrush="{DynamicResource NvBorderBrush}"
+                                    BorderThickness="1">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1195,7 +1238,7 @@
                                             <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
                                             <TextBlock Text="{Binding CurrentVSyncDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
                                         </StackPanel>
-                                        <ComboBox MinWidth="260"
+                                        <ComboBox MinWidth="290"
                                                   IsEnabled="{Binding IsNvApiAvailable}"
                                                   ItemsSource="{Binding VSyncOptions}"
                                                   DisplayMemberPath="Label"
@@ -1203,10 +1246,15 @@
                                                   SelectedValue="{Binding SelectedVSync, Mode=TwoWay}" />
                                     </StackPanel>
                                 </Grid>
-                            </ui:Card>
+                            </Border>
 
                             <!-- Setting 6: Resizable BAR (Per-Game) -->
-                            <ui:Card Margin="0,0,0,4">
+                            <Border CornerRadius="8"
+                                    Padding="16,14"
+                                    Margin="0,0,0,4"
+                                    Background="{DynamicResource NvCardBrush}"
+                                    BorderBrush="{DynamicResource NvBorderBrush}"
+                                    BorderThickness="1">
                                 <StackPanel>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -1222,7 +1270,7 @@
                                                 <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
                                                 <TextBlock Text="{Binding CurrentReBarDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
                                             </StackPanel>
-                                            <ComboBox MinWidth="260"
+                                            <ComboBox MinWidth="290"
                                                       IsEnabled="{Binding IsNvApiAvailable}"
                                                       ItemsSource="{Binding ReBarOptions}"
                                                       DisplayMemberPath="Label"
@@ -1244,7 +1292,7 @@
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
-                            </ui:Card>
+                            </Border>
 
                         </StackPanel>
                     </ScrollViewer>

@@ -5,11 +5,13 @@ using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NvForge.Core;
+using NvForge.Core.Abstractions;
 using NvForge.Core.DriverCatalog;
 using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Core.Services;
+using NvForge.Core.Updates;
 using NvForge.UI.Theming;
 using Wpf.Ui.Appearance;
 
@@ -25,6 +27,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly IDiagnosticLogger _logger;
     private readonly ILocalizationService _localization;
     private readonly Dispatcher _dispatcher;
+    private readonly IAppUpdateService? _appUpdateService;
+    private readonly IShellLauncher? _shellLauncher;
+    private CancellationTokenSource? _appUpdateCts;
+    private string? _appUpdateStatusKey;
+    private object[] _appUpdateStatusArgs = [];
+    private DateTimeOffset? _appUpdatePublishedAtUtc;
+    private string _appUpdateReleaseUrl = string.Empty;
+    private string _appUpdateReleaseSummary = string.Empty;
     private bool _disposed;
 
     [ObservableProperty]
@@ -62,6 +72,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private SystemDiagnosticReport? _diagnosticReport;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotCheckingAppUpdate))]
+    private bool _isCheckingAppUpdate;
+
+    [ObservableProperty]
+    private bool _hasAppUpdateChecked;
+
+    [ObservableProperty]
+    private bool _isAppUpdateAvailable;
+
+    [ObservableProperty]
+    private bool _isAppUpToDate;
+
+    [ObservableProperty]
+    private bool _isAppUpdateError;
+
+    [ObservableProperty]
+    private string _appUpdateStatusText = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasAppReleaseUrl;
+
+    [ObservableProperty]
+    private string _appUpdatePublishedDisplay = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasAppUpdateSummary;
+
+    [ObservableProperty]
+    private string _appUpdateSummaryText = string.Empty;
+
     public MainViewModel(
         IHardwareDiagnosticService diagnosticService,
         DriverStudioViewModel driverStudio,
@@ -70,7 +111,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         AppSettingsService settingsService,
         IDiagnosticLogger logger,
         ILocalizationService localization,
-        Dispatcher? dispatcher = null)
+        Dispatcher? dispatcher = null,
+        IAppUpdateService? appUpdateService = null,
+        IShellLauncher? shellLauncher = null)
     {
         _diagnosticService = diagnosticService ?? throw new ArgumentNullException(nameof(diagnosticService));
         DriverStudio = driverStudio ?? throw new ArgumentNullException(nameof(driverStudio));
@@ -80,6 +123,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _localization = localization ?? throw new ArgumentNullException(nameof(localization));
         _dispatcher = dispatcher ?? Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+        _appUpdateService = appUpdateService;
+        _shellLauncher = shellLauncher;
+
+        _appUpdateStatusKey = "About_UpdateIdleHint";
+        _appUpdateStatusText = _localization.GetString("About_UpdateIdleHint");
 
         _currentLanguage = _localization.CurrentLanguage;
         DriverStudio.IsDryRunMode = IsDryRunMode;
@@ -113,6 +161,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool HasLogs => LogEntries.Count > 0;
 
     public bool IsLiveMode => !IsDryRunMode;
+    public bool IsNotCheckingAppUpdate => !IsCheckingAppUpdate;
+    public bool HasAppUpdatePublished => !string.IsNullOrWhiteSpace(AppUpdatePublishedDisplay);
 
     public bool IsDashboardActive => CurrentSection == NavSection.Dashboard;
     public bool IsDriverStudioActive => CurrentSection == NavSection.DriverStudio;
@@ -476,6 +526,113 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private async Task CheckForAppUpdatesAsync()
+    {
+        if (IsCheckingAppUpdate || _appUpdateService is null)
+        {
+            return;
+        }
+
+        _appUpdateCts?.Cancel();
+        _appUpdateCts?.Dispose();
+        _appUpdateCts = new CancellationTokenSource();
+        CancellationToken ct = _appUpdateCts.Token;
+
+        IsCheckingAppUpdate = true;
+        IsAppUpdateAvailable = false;
+        IsAppUpToDate = false;
+        IsAppUpdateError = false;
+        HasAppReleaseUrl = false;
+        HasAppUpdateSummary = false;
+        _appUpdateReleaseUrl = string.Empty;
+        _appUpdateReleaseSummary = string.Empty;
+        _appUpdatePublishedAtUtc = null;
+        AppUpdatePublishedDisplay = string.Empty;
+        OnPropertyChanged(nameof(HasAppUpdatePublished));
+        SetAppUpdateStatus("About_UpdateChecking");
+
+        try
+        {
+            AppUpdateCheckResult result = await _appUpdateService.CheckForUpdatesAsync(ct);
+            HasAppUpdateChecked = true;
+
+            if (!result.Succeeded)
+            {
+                IsAppUpdateError = true;
+                if (!string.IsNullOrWhiteSpace(result.ErrorLocalizationKey))
+                {
+                    SetAppUpdateStatus(result.ErrorLocalizationKey);
+                }
+                else
+                {
+                    _appUpdateStatusKey = null;
+                    _appUpdateStatusArgs = [];
+                    AppUpdateStatusText = result.ErrorMessage;
+                }
+
+                return;
+            }
+
+            _appUpdateReleaseUrl = result.ReleaseUrl;
+            HasAppReleaseUrl = !string.IsNullOrWhiteSpace(_appUpdateReleaseUrl);
+            _appUpdatePublishedAtUtc = result.PublishedAtUtc;
+            RefreshAppUpdatePublishedDisplay();
+
+            _appUpdateReleaseSummary = result.ReleaseSummary;
+            AppUpdateSummaryText = _appUpdateReleaseSummary;
+            HasAppUpdateSummary = !string.IsNullOrWhiteSpace(_appUpdateReleaseSummary);
+
+            if (result.IsUpdateAvailable)
+            {
+                IsAppUpdateAvailable = true;
+                IsAppUpToDate = false;
+                SetAppUpdateStatus("About_UpdateAvailable", result.LatestVersion, result.CurrentVersion);
+            }
+            else
+            {
+                IsAppUpdateAvailable = false;
+                IsAppUpToDate = true;
+                SetAppUpdateStatus("About_UpdateUpToDate", result.CurrentVersion);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by another check or shutdown.
+        }
+        catch (Exception ex)
+        {
+            HasAppUpdateChecked = true;
+            IsAppUpdateError = true;
+            _appUpdateStatusKey = "About_UpdateGenericError";
+            _appUpdateStatusArgs = [];
+            AppUpdateStatusText = _localization.GetString("About_UpdateGenericError");
+            _logger.LogWarning("AppUpdates", $"Unexpected update check error: {ex.Message}");
+        }
+        finally
+        {
+            IsCheckingAppUpdate = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenAppReleasePage()
+    {
+        if (string.IsNullOrWhiteSpace(_appUpdateReleaseUrl) || _shellLauncher is null)
+        {
+            return;
+        }
+
+        AppUpdateUrlValidationResult validation = AppUpdateService.ValidateReleasePageUrl(_appUpdateReleaseUrl);
+        if (!validation.IsValid || validation.ValidatedUri is null)
+        {
+            _logger.LogError("AppUpdates", $"[SECURITY] Blocked opening untrusted release URL '{_appUpdateReleaseUrl}'.");
+            return;
+        }
+
+        _shellLauncher.OpenUrl(validation.ValidatedUri.AbsoluteUri);
+    }
+
+    [RelayCommand]
     private void ClearLogs()
     {
         _logger.Clear();
@@ -530,6 +687,38 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SafeTweaks.RefreshLocalizedTexts();
         ExperimentalLab.RefreshLocalizedTexts();
         RaiseDriverUpdatePropertiesChanged();
+        RefreshAppUpdateLocalizedTexts();
+    }
+
+    private void SetAppUpdateStatus(string key, params object[] args)
+    {
+        _appUpdateStatusKey = key;
+        _appUpdateStatusArgs = args;
+        AppUpdateStatusText = args.Length > 0
+            ? _localization.Format(key, args)
+            : _localization.GetString(key);
+    }
+
+    private void RefreshAppUpdateLocalizedTexts()
+    {
+        if (!string.IsNullOrWhiteSpace(_appUpdateStatusKey))
+        {
+            AppUpdateStatusText = _appUpdateStatusArgs.Length > 0
+                ? _localization.Format(_appUpdateStatusKey, _appUpdateStatusArgs)
+                : _localization.GetString(_appUpdateStatusKey);
+        }
+
+        RefreshAppUpdatePublishedDisplay();
+    }
+
+    private void RefreshAppUpdatePublishedDisplay()
+    {
+        AppUpdatePublishedDisplay = _appUpdatePublishedAtUtc.HasValue
+            ? _localization.Format(
+                "About_UpdatePublishedLabel",
+                _appUpdatePublishedAtUtc.Value.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+            : string.Empty;
+        OnPropertyChanged(nameof(HasAppUpdatePublished));
     }
 
     private void OnDriverLookupStateChanged(object? sender, EventArgs e)
@@ -556,6 +745,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        _appUpdateCts?.Cancel();
+        _appUpdateCts?.Dispose();
         _logger.EntryLogged -= OnLoggerEntryLogged;
         _logger.LogsCleared -= OnLoggerLogsCleared;
         _localization.LanguageChanged -= OnLanguageChanged;

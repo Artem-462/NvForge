@@ -13,6 +13,7 @@ using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Core.Services;
+using NvForge.Core.Tools;
 
 namespace NvForge.UI.ViewModels;
 
@@ -36,6 +37,7 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
     private readonly PresentMonCsvParser _csvParser;
     private readonly PresentMonCaptureService _captureService;
     private readonly AppSettingsService _settingsService;
+    private readonly IPresentMonProvisioningService? _presentMonProvisioningService;
     private readonly IShellLauncher _shellLauncher;
     private readonly IPrivilegeChecker _privilegeChecker;
     private readonly ILocalizationService _localization;
@@ -45,6 +47,7 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
     private BenchmarkRunData? _runB;
     private BenchmarkComparisonResult? _comparison;
     private CancellationTokenSource? _captureCts;
+    private CancellationTokenSource? _presentMonDownloadCts;
     private double _chartWidth = 560.0;
     private double _chartHeight = 176.0;
     private bool _isApplyingDefaultLabels;
@@ -57,6 +60,7 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLiveMode))]
     [NotifyPropertyChangedFor(nameof(CaptureButtonText))]
+    [NotifyPropertyChangedFor(nameof(DownloadPresentMonButtonText))]
     private bool _isDryRunMode = true;
 
     [ObservableProperty]
@@ -78,6 +82,16 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNotCapturing))]
     private bool _isCapturing;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotDownloadingPresentMon))]
+    private bool _isDownloadingPresentMon;
+
+    [ObservableProperty]
+    private double _presentMonDownloadProgressPercent;
+
+    [ObservableProperty]
+    private string _presentMonDownloadProgressText = string.Empty;
 
     [ObservableProperty]
     private string _captureProgressText = string.Empty;
@@ -160,7 +174,8 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
         IShellLauncher shellLauncher,
         IPrivilegeChecker privilegeChecker,
         ILocalizationService localization,
-        IDiagnosticLogger logger)
+        IDiagnosticLogger logger,
+        IPresentMonProvisioningService? presentMonProvisioningService = null)
     {
         _csvParser = csvParser ?? throw new ArgumentNullException(nameof(csvParser));
         _captureService = captureService ?? throw new ArgumentNullException(nameof(captureService));
@@ -169,6 +184,7 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
         _privilegeChecker = privilegeChecker ?? throw new ArgumentNullException(nameof(privilegeChecker));
         _localization = localization ?? throw new ArgumentNullException(nameof(localization));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _presentMonProvisioningService = presentMonProvisioningService;
 
         DurationOptions =
         [
@@ -192,6 +208,8 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
     public bool IsLiveMode => !IsDryRunMode;
     public bool IsNonAdmin => !IsAdministrator;
     public bool IsNotCapturing => !IsCapturing;
+    public bool IsNotDownloadingPresentMon => !IsDownloadingPresentMon;
+    public bool CanDownloadPresentMon => _presentMonProvisioningService is not null;
     public bool IsPresentMonDetected => !string.IsNullOrWhiteSpace(PresentMonPath);
     public bool HasRunA => IsRunALoaded && _runA is not null;
     public bool HasRunB => IsRunBLoaded && _runB is not null;
@@ -206,6 +224,10 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
     public string CaptureButtonText => IsDryRunMode
         ? _localization.Format("Bench_CaptureDryRunFormat", SelectedDurationSeconds)
         : _localization.Format("Bench_CaptureLiveFormat", SelectedDurationSeconds);
+
+    public string DownloadPresentMonButtonText => IsDryRunMode
+        ? _localization.GetString("Bench_DownloadPresentMonDryRunButton")
+        : _localization.GetString("Bench_DownloadPresentMonButton");
 
     // Run A formatted summary
     public string RunASourceDisplay => FormatSourceDisplay(_runA);
@@ -373,6 +395,95 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
     }
 
     [RelayCommand]
+    private async Task DownloadPresentMonAsync()
+    {
+        if (IsDownloadingPresentMon || _presentMonProvisioningService is null)
+        {
+            return;
+        }
+
+        _presentMonDownloadCts?.Cancel();
+        _presentMonDownloadCts?.Dispose();
+        _presentMonDownloadCts = new CancellationTokenSource();
+        CancellationToken ct = _presentMonDownloadCts.Token;
+
+        IsDownloadingPresentMon = true;
+        PresentMonDownloadProgressPercent = 0;
+        PresentMonDownloadProgressText = _localization.GetString("ToolDl_StageDownloading");
+
+        try
+        {
+            var progress = new Progress<ToolDownloadProgress>(p =>
+            {
+                PresentMonDownloadProgressPercent = p.Percentage;
+                string stageText = p.Stage switch
+                {
+                    "verifying" => _localization.GetString("ToolDl_StageVerifying"),
+                    _ => _localization.GetString("ToolDl_StageDownloading")
+                };
+                PresentMonDownloadProgressText = p.TotalBytes is > 0
+                    ? $"{stageText} ({p.Percentage:F0}%)"
+                    : stageText;
+            });
+
+            ToolProvisioningResult result = await _presentMonProvisioningService
+                .ProvisionAsync(IsDryRunMode, progress, ct);
+
+            if (result.WasDryRun)
+            {
+                SetStatus("ToolDl_PresentMonDryRunSuccess", isError: false, result.DownloadUrl, result.ExecutablePath);
+                return;
+            }
+
+            if (result.WasCancelled)
+            {
+                SetStatus("ToolDl_Cancelled", isError: false);
+                return;
+            }
+
+            if (!result.Succeeded)
+            {
+                if (!string.IsNullOrWhiteSpace(result.ErrorLocalizationKey))
+                {
+                    SetStatus(result.ErrorLocalizationKey, isError: true);
+                }
+                else
+                {
+                    SetRawStatus(result.ErrorMessage, isError: true);
+                }
+
+                return;
+            }
+
+            PresentMonPath = result.ExecutablePath;
+            AppSettings current = _settingsService.Load();
+            _settingsService.Save(current with { SchemaVersion = 1, PresentMonPath = PresentMonPath });
+            SetStatus("ToolDl_PresentMonLiveSuccess", isError: false, result.Version, result.ExecutablePath);
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("ToolDl_Cancelled", isError: false);
+        }
+        catch (Exception ex)
+        {
+            SetRawStatus(ex.Message, isError: true);
+            _logger.LogError("ToolProvisioning.PresentMon", $"Unexpected error: {ex.Message}");
+        }
+        finally
+        {
+            IsDownloadingPresentMon = false;
+            PresentMonDownloadProgressPercent = 0;
+            PresentMonDownloadProgressText = string.Empty;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelPresentMonDownload()
+    {
+        _presentMonDownloadCts?.Cancel();
+    }
+
+    [RelayCommand]
     private async Task ImportRunACsvAsync()
     {
         await BrowseAndImportCsvAsync(BenchmarkRunSlot.RunA);
@@ -512,6 +623,7 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
         ApplyDefaultRunLabels();
         OnPropertyChanged(nameof(PresentMonStatusText));
         OnPropertyChanged(nameof(CaptureButtonText));
+        OnPropertyChanged(nameof(DownloadPresentMonButtonText));
 
         NotifyRunPropertiesChanged(BenchmarkRunSlot.RunA);
         NotifyRunPropertiesChanged(BenchmarkRunSlot.RunB);
@@ -540,6 +652,8 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
         _disposed = true;
         _captureCts?.Cancel();
         _captureCts?.Dispose();
+        _presentMonDownloadCts?.Cancel();
+        _presentMonDownloadCts?.Dispose();
     }
 
     private async Task BrowseAndImportCsvAsync(BenchmarkRunSlot slot)

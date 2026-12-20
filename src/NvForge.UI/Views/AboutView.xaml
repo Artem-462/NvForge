@@ -46,6 +46,111 @@
             </ui:Card>
 
             <ui:Card Margin="0,0,0,12">
+                <StackPanel>
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="17" Foreground="{DynamicResource NvAccentBrush}" Margin="0,0,8,0" />
+                                <TextBlock Text="{loc:Loc About_UpdateCardTitle}" FontSize="15" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <TextBlock Text="{loc:Loc About_UpdateSubtitle}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:ProgressRing IsIndeterminate="True"
+                                             Width="18"
+                                             Height="18"
+                                             Margin="0,0,10,0"
+                                             Visibility="{Binding IsCheckingAppUpdate, Converter={StaticResource BoolToVis}}" />
+
+                            <ui:Button Command="{Binding CheckForAppUpdatesCommand}"
+                                       IsEnabled="{Binding IsNotCheckingAppUpdate}"
+                                       Appearance="Secondary">
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="14" Margin="0,0,6,0" />
+                                    <TextBlock Text="{loc:Loc About_UpdateCheckButton}" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </ui:Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <Border CornerRadius="6"
+                            Padding="12,9"
+                            Background="{DynamicResource NvCardInsetBrush}"
+                            BorderBrush="{DynamicResource NvBorderBrush}"
+                            BorderThickness="1">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Ellipse Grid.Column="0" Width="7" Height="7" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource NvTextMutedBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsAppUpToDate}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource NvStatusOkBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsAppUpdateAvailable}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource NvAccentBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsAppUpdateError}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource NvStatusWarnBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="{Binding AppUpdateStatusText}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                        <TextBlock Text="{Binding AppVersionDisplay}"
+                                                   FontFamily="{StaticResource NvMonoFont}"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource NvTextMutedBrush}"
+                                                   Margin="0,0,12,0" />
+                                        <TextBlock Text="{Binding AppUpdatePublishedDisplay}"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource NvTextMutedBrush}"
+                                                   Visibility="{Binding HasAppUpdatePublished, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <ui:Button Grid.Column="2"
+                                           Command="{Binding OpenAppReleasePageCommand}"
+                                           Appearance="Secondary"
+                                           Padding="10,5"
+                                           VerticalAlignment="Center"
+                                           Visibility="{Binding HasAppReleaseUrl, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="Open24" FontSize="13" Margin="0,0,6,0" />
+                                        <TextBlock Text="{loc:Loc About_UpdateOpenReleaseButton}" FontSize="12" />
+                                    </StackPanel>
+                                </ui:Button>
+                            </Grid>
+
+                            <TextBlock Text="{Binding AppUpdateSummaryText}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource NvTextMutedBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="15,6,0,0"
+                                       Visibility="{Binding HasAppUpdateSummary, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ui:Card>
+
+            <ui:Card Margin="0,0,0,12">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
