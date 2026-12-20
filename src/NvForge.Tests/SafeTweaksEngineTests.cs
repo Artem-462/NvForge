@@ -191,6 +191,10 @@ public sealed class SafeTweaksEngineTests : IDisposable
     {
         Assert.Equal(12320, NativeNvApiDrsClient.NvDrsSettingV1Size);
         Assert.Equal(0x00013020u, NativeNvApiDrsClient.NvDrsSettingVer1);
+        Assert.Equal(4116, NativeNvApiDrsClient.NvDrsProfileV1Size);
+        Assert.Equal(0x00011014u, NativeNvApiDrsClient.NvDrsProfileVer1);
+        Assert.Equal(16396, NativeNvApiDrsClient.NvDrsApplicationV3Size);
+        Assert.Equal(0x0003400Cu, NativeNvApiDrsClient.NvDrsApplicationVer3);
 
         // Strictly read-only availability and Base Profile read probe wrapped safely.
         using var client = new NativeNvApiDrsClient();
@@ -215,12 +219,53 @@ public sealed class SafeTweaksEngineTests : IDisposable
 internal sealed class FakeNvApiDrsClient : INvApiDrsClient
 {
     private readonly Dictionary<uint, uint> _baseProfile = new();
+    private readonly Dictionary<string, FakeGameProfile> _profilesByName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _appToProfileName = new(StringComparer.OrdinalIgnoreCase);
+
     public int WriteCount { get; private set; }
+    public int ProfileWriteCount { get; private set; }
+    public int ProfileResetCount { get; private set; }
+    public NvApiDrsProfileWriteRequest? LastWriteRequest { get; private set; }
+    public Action? OnBeforeProfileMutate { get; set; }
 
     public void SeedDword(uint settingId, uint value) => _baseProfile[settingId] = value;
 
     public uint? GetCurrentDword(uint settingId) =>
         _baseProfile.TryGetValue(settingId, out uint val) ? val : null;
+
+    public void SeedGameProfile(
+        string profileName,
+        IReadOnlyCollection<string> executables,
+        bool isPredefined,
+        IReadOnlyCollection<NvApiDrsProfileSettingValue> settings)
+    {
+        var profile = new FakeGameProfile(profileName, isPredefined);
+        foreach (string exe in executables)
+        {
+            string norm = exe.ToLowerInvariant();
+            profile.Applications.Add(norm);
+            _appToProfileName[norm] = profileName;
+        }
+
+        foreach (NvApiDrsProfileSettingValue setting in settings)
+        {
+            profile.Settings[setting.SettingId] = setting;
+        }
+
+        _profilesByName[profileName] = profile;
+    }
+
+    public NvApiDrsProfileSettingValue? GetProfileSetting(string executableName, uint settingId)
+    {
+        string norm = executableName.ToLowerInvariant();
+        if (!_appToProfileName.TryGetValue(norm, out string? profileName) ||
+            !_profilesByName.TryGetValue(profileName, out FakeGameProfile? profile))
+        {
+            return null;
+        }
+
+        return profile.Settings.TryGetValue(settingId, out NvApiDrsProfileSettingValue? val) ? val : null;
+    }
 
     public NvApiDrsAvailability ProbeAvailability() =>
         new(true, "OK", "Mock NVAPI DRS ready.");
@@ -259,5 +304,196 @@ internal sealed class FakeNvApiDrsClient : INvApiDrsClient
         }
 
         return new NvApiDrsOperationResult(true, 0, "OK");
+    }
+
+    public NvApiDrsProfileSnapshot ReadProfileByApplication(string executableName, IReadOnlyCollection<uint> settingIdsToQuery)
+    {
+        string norm = executableName.ToLowerInvariant();
+        if (!_appToProfileName.TryGetValue(norm, out string? profileName) ||
+            !_profilesByName.TryGetValue(profileName, out FakeGameProfile? profile))
+        {
+            return new NvApiDrsProfileSnapshot(
+                false, string.Empty, false, Array.Empty<string>(),
+                new Dictionary<uint, NvApiDrsProfileSettingValue>(), -166, string.Empty);
+        }
+
+        return BuildSnapshot(profile);
+    }
+
+    public NvApiDrsProfileSnapshot ReadProfileByName(string profileName, IReadOnlyCollection<uint> settingIdsToQuery)
+    {
+        if (!_profilesByName.TryGetValue(profileName, out FakeGameProfile? profile))
+        {
+            return new NvApiDrsProfileSnapshot(
+                false, string.Empty, false, Array.Empty<string>(),
+                new Dictionary<uint, NvApiDrsProfileSettingValue>(), -163, string.Empty);
+        }
+
+        return BuildSnapshot(profile);
+    }
+
+    public IReadOnlyDictionary<string, NvApiDrsAppProfileSummary> QueryApplicationProfileSummaries(
+        IReadOnlyCollection<string> executableNames,
+        IReadOnlyCollection<uint> trackedSettingIds)
+    {
+        var trackedSet = trackedSettingIds.Count > 0 ? new HashSet<uint>(trackedSettingIds) : null;
+        var map = new Dictionary<string, NvApiDrsAppProfileSummary>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string exe in executableNames)
+        {
+            string norm = exe.ToLowerInvariant();
+            if (!_appToProfileName.TryGetValue(norm, out string? profileName) ||
+                !_profilesByName.TryGetValue(profileName, out FakeGameProfile? profile))
+            {
+                map[norm] = new NvApiDrsAppProfileSummary(norm, false, string.Empty, false, false, 0);
+                continue;
+            }
+
+            int overrideCount = profile.Settings.Values.Count(s => s.IsUserOverride && (trackedSet is null || trackedSet.Contains(s.SettingId)));
+            map[norm] = new NvApiDrsAppProfileSummary(norm, true, profile.Name, profile.IsPredefined, overrideCount > 0, overrideCount);
+        }
+
+        return map;
+    }
+
+    public IReadOnlyList<string> EnumerateProfileNames(int maxCount = 5000) =>
+        _profilesByName.Keys.Take(maxCount).ToList();
+
+    public NvApiDrsOperationResult WriteProfileSettings(NvApiDrsProfileWriteRequest request)
+    {
+        OnBeforeProfileMutate?.Invoke();
+        ProfileWriteCount++;
+        LastWriteRequest = request;
+
+        string normExe = request.ExecutableName.ToLowerInvariant();
+        FakeGameProfile? profile = null;
+
+        if (_appToProfileName.TryGetValue(normExe, out string? existingName))
+        {
+            _profilesByName.TryGetValue(existingName, out profile);
+        }
+
+        if (profile is null && !string.IsNullOrWhiteSpace(request.ProfileName))
+        {
+            _profilesByName.TryGetValue(request.ProfileName, out profile);
+        }
+
+        if (profile is null)
+        {
+            if (!request.CreateProfileIfMissing)
+            {
+                return new NvApiDrsOperationResult(false, -163, "Profile not found.");
+            }
+
+            string newName = string.IsNullOrWhiteSpace(request.ProfileName)
+                ? Path.GetFileNameWithoutExtension(normExe)
+                : request.ProfileName;
+            profile = new FakeGameProfile(newName, isPredefined: false);
+            _profilesByName[newName] = profile;
+        }
+
+        if (!profile.Applications.Contains(normExe))
+        {
+            profile.Applications.Add(normExe);
+            _appToProfileName[normExe] = profile.Name;
+        }
+
+        foreach (string extra in request.AdditionalExecutables)
+        {
+            string normExtra = extra.ToLowerInvariant();
+            if (!profile.Applications.Contains(normExtra))
+            {
+                profile.Applications.Add(normExtra);
+                _appToProfileName[normExtra] = profile.Name;
+            }
+        }
+
+        foreach (uint delId in request.SettingsToDelete)
+        {
+            profile.Settings.Remove(delId);
+        }
+
+        foreach ((uint id, uint val) in request.DwordSettingsToSet)
+        {
+            profile.Settings[id] = new NvApiDrsProfileSettingValue(
+                id,
+                NvApiDrsValueType.Dword,
+                NvApiDrsSettingLocation.CurrentProfile,
+                IsPredefined: false,
+                val,
+                BinaryValue: null,
+                string.Empty);
+        }
+
+        foreach ((uint id, byte[] bytes) in request.BinarySettingsToSet)
+        {
+            profile.Settings[id] = new NvApiDrsProfileSettingValue(
+                id,
+                NvApiDrsValueType.Binary,
+                NvApiDrsSettingLocation.CurrentProfile,
+                IsPredefined: false,
+                0,
+                bytes.ToArray(),
+                string.Empty);
+        }
+
+        return new NvApiDrsOperationResult(true, 0, "OK");
+    }
+
+    public NvApiDrsOperationResult ResetProfileToGlobal(
+        string executableName,
+        string? profileName,
+        IReadOnlyCollection<uint> settingIdsToDelete)
+    {
+        OnBeforeProfileMutate?.Invoke();
+        ProfileResetCount++;
+
+        string normExe = executableName.ToLowerInvariant();
+        FakeGameProfile? profile = null;
+        if (_appToProfileName.TryGetValue(normExe, out string? mapped))
+        {
+            _profilesByName.TryGetValue(mapped, out profile);
+        }
+        else if (!string.IsNullOrWhiteSpace(profileName))
+        {
+            _profilesByName.TryGetValue(profileName, out profile);
+        }
+
+        if (profile is null)
+        {
+            return new NvApiDrsOperationResult(true, 0, "No profile found.");
+        }
+
+        if (profile.IsPredefined)
+        {
+            foreach (uint key in profile.Settings.Where(kv => !kv.Value.IsPredefined).Select(kv => kv.Key).ToList())
+            {
+                profile.Settings.Remove(key);
+            }
+        }
+        else
+        {
+            profile.Settings.Clear();
+        }
+
+        return new NvApiDrsOperationResult(true, 0, "Reset OK");
+    }
+
+    private static NvApiDrsProfileSnapshot BuildSnapshot(FakeGameProfile profile) =>
+        new(
+            Found: true,
+            ProfileName: profile.Name,
+            IsPredefined: profile.IsPredefined,
+            Applications: profile.Applications.ToList(),
+            Settings: new Dictionary<uint, NvApiDrsProfileSettingValue>(profile.Settings),
+            RawStatus: 0,
+            ErrorMessage: string.Empty);
+
+    private sealed class FakeGameProfile(string name, bool isPredefined)
+    {
+        public string Name { get; } = name;
+        public bool IsPredefined { get; } = isPredefined;
+        public List<string> Applications { get; } = [];
+        public Dictionary<uint, NvApiDrsProfileSettingValue> Settings { get; } = new();
     }
 }

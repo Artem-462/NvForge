@@ -9,6 +9,27 @@ public sealed record NvApiDrsAvailability(
     string Message);
 
 /// <summary>
+/// Source location of a setting value within the NVAPI DRS hierarchy.
+/// </summary>
+public enum NvApiDrsSettingLocation
+{
+    NotFound = -1,
+    CurrentProfile = 0,
+    GlobalProfile = 1,
+    BaseProfile = 2,
+    DefaultProfile = 3
+}
+
+/// <summary>
+/// Supported value types for NVAPI DRS profile settings.
+/// </summary>
+public enum NvApiDrsValueType
+{
+    Dword = 0,
+    Binary = 1
+}
+
+/// <summary>
 /// Result of reading a single DWORD setting from the NVAPI DRS Base Profile.
 /// </summary>
 public sealed record NvApiDrsSettingReadResult(
@@ -20,7 +41,58 @@ public sealed record NvApiDrsSettingReadResult(
     string ErrorMessage);
 
 /// <summary>
-/// Result of mutating NVAPI DRS Base Profile settings.
+/// Detailed setting entry read from an application-specific NVAPI DRS profile.
+/// </summary>
+public sealed record NvApiDrsProfileSettingValue(
+    uint SettingId,
+    NvApiDrsValueType ValueType,
+    NvApiDrsSettingLocation Location,
+    bool IsPredefined,
+    uint DwordValue,
+    byte[]? BinaryValue,
+    string SettingName)
+{
+    public bool IsDefinedInCurrentProfile => Location == NvApiDrsSettingLocation.CurrentProfile;
+    public bool IsUserOverride => IsDefinedInCurrentProfile && !IsPredefined;
+}
+
+/// <summary>
+/// Snapshot of an NVAPI DRS application profile and its tracked settings.
+/// </summary>
+public sealed record NvApiDrsProfileSnapshot(
+    bool Found,
+    string ProfileName,
+    bool IsPredefined,
+    IReadOnlyList<string> Applications,
+    IReadOnlyDictionary<uint, NvApiDrsProfileSettingValue> Settings,
+    int RawStatus,
+    string ErrorMessage);
+
+/// <summary>
+/// Lightweight summary describing whether an executable maps to an NVAPI DRS profile with user overrides.
+/// </summary>
+public sealed record NvApiDrsAppProfileSummary(
+    string ExecutableName,
+    bool HasProfile,
+    string ProfileName,
+    bool IsPredefined,
+    bool HasActiveUserOverrides,
+    int ActiveUserOverrideCount);
+
+/// <summary>
+/// Write request for creating or updating an application-specific NVAPI DRS profile.
+/// </summary>
+public sealed record NvApiDrsProfileWriteRequest(
+    string? ProfileName,
+    string ExecutableName,
+    IReadOnlyList<string> AdditionalExecutables,
+    bool CreateProfileIfMissing,
+    IReadOnlyDictionary<uint, uint> DwordSettingsToSet,
+    IReadOnlyDictionary<uint, byte[]> BinarySettingsToSet,
+    IReadOnlyCollection<uint> SettingsToDelete);
+
+/// <summary>
+/// Result of mutating NVAPI DRS settings.
 /// </summary>
 public sealed record NvApiDrsOperationResult(
     bool Succeeded,
@@ -40,4 +112,25 @@ public interface INvApiDrsClient
     NvApiDrsOperationResult WriteBaseProfileDwordSettings(
         IReadOnlyDictionary<uint, uint> settingsToSet,
         IReadOnlyCollection<uint> settingsToRestoreDefault);
+
+    NvApiDrsProfileSnapshot ReadProfileByApplication(
+        string executableName,
+        IReadOnlyCollection<uint> settingIdsToQuery);
+
+    NvApiDrsProfileSnapshot ReadProfileByName(
+        string profileName,
+        IReadOnlyCollection<uint> settingIdsToQuery);
+
+    IReadOnlyDictionary<string, NvApiDrsAppProfileSummary> QueryApplicationProfileSummaries(
+        IReadOnlyCollection<string> executableNames,
+        IReadOnlyCollection<uint> trackedSettingIds);
+
+    IReadOnlyList<string> EnumerateProfileNames(int maxCount = 5000);
+
+    NvApiDrsOperationResult WriteProfileSettings(NvApiDrsProfileWriteRequest request);
+
+    NvApiDrsOperationResult ResetProfileToGlobal(
+        string executableName,
+        string? profileName,
+        IReadOnlyCollection<uint> settingIdsToDelete);
 }

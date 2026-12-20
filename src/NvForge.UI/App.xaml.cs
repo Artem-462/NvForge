@@ -11,6 +11,7 @@ using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Services;
 using NvForge.Core.Tweaks;
+using NvForge.Core.Tweaks.GameProfiles;
 using NvForge.UI.Localization;
 using NvForge.UI.Theming;
 using NvForge.UI.ViewModels;
@@ -101,6 +102,10 @@ public partial class App : Application
             privilegeChecker,
             _logger);
 
+        var tweakSnapshotService = new TweakSnapshotService(fileSystem, envProvider, _logger);
+        var gameDiscoveryService = new GameDiscoveryService(registryOperator, fileSystem, envProvider, _logger);
+        var gameProfileService = new GameProfileService(_nvApiDrsClient, tweakSnapshotService, _logger);
+
         var nvmlTelemetryService = new NvmlTelemetryService(nvmlClient);
         var presentMonCsvParser = new PresentMonCsvParser(_logger);
         var presentMonCaptureService = new PresentMonCaptureService(
@@ -146,8 +151,16 @@ public partial class App : Application
             localization,
             _logger);
 
+        var gameProfilesVm = new GameProfilesViewModel(
+            gameDiscoveryService,
+            gameProfileService,
+            fileSystem,
+            localization,
+            _logger);
+
         var safeTweaksVm = new SafeTweaksViewModel(
             safeTweaksService,
+            gameProfilesVm,
             localization,
             _logger);
 

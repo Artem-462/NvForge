@@ -410,6 +410,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SystemDiagnosticReport report = await _diagnosticService.CollectDiagnosticsAsync();
             DiagnosticReport = report;
             DriverStudio.UpdateSystemContext(report.PrimaryGpu, report.Windows);
+            SafeTweaks.UpdateGpuContext(report.PrimaryGpu);
             RaiseReportPropertiesChanged();
         }
         catch (Exception ex)
