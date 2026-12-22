@@ -299,7 +299,7 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
             if (!response.IsSuccessStatusCode)
             {
                 string statusMsg = $"HTTP {(int)response.StatusCode} ({response.ReasonPhrase})";
-                _logger.LogError(LogCategory, $"[ERROR] Download failed from '{finalUri}': {statusMsg}");
+                _logger.LogError(LogCategory, $"Download failed from '{finalUri}': {statusMsg}");
                 return new DriverDownloadResult
                 {
                     Succeeded = false,
@@ -355,7 +355,7 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
             if (bytesWritten <= 0)
             {
                 TryDeleteFileQuietly(partPath);
-                _logger.LogError(LogCategory, "[ERROR] Downloaded file was empty (0 bytes).");
+                _logger.LogError(LogCategory, "Downloaded file was empty (0 bytes).");
                 return new DriverDownloadResult
                 {
                     Succeeded = false,
@@ -369,7 +369,7 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
             {
                 TryDeleteFileQuietly(partPath);
                 string mismatchMsg = $"Incomplete download: received {bytesWritten} of {totalBytes.Value} bytes.";
-                _logger.LogError(LogCategory, $"[ERROR] {mismatchMsg}");
+                _logger.LogError(LogCategory, mismatchMsg);
                 return new DriverDownloadResult
                 {
                     Succeeded = false,
@@ -403,7 +403,7 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
 
             _logger.LogInfo(
                 LogCategory,
-                $"[INFO] Completed verified official installer download ({bytesWritten} bytes) -> '{targetPath}'.");
+                $"Completed verified official installer download ({bytesWritten} bytes) -> '{targetPath}'.");
 
             return new DriverDownloadResult
             {
@@ -416,7 +416,7 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             TryDeleteFileQuietly(partPath);
-            _logger.LogInfo(LogCategory, "[INFO] Driver download cancelled by user; removed incomplete .part file.");
+            _logger.LogInfo(LogCategory, "Driver download cancelled by user; removed incomplete .part file.");
             return new DriverDownloadResult
             {
                 Succeeded = false,
@@ -442,7 +442,7 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
         catch (Exception ex)
         {
             TryDeleteFileQuietly(partPath);
-            _logger.LogError(LogCategory, $"[ERROR] Driver download failed: {ex.Message}");
+            _logger.LogError(LogCategory, $"Driver download failed: {ex.Message}");
             return new DriverDownloadResult
             {
                 Succeeded = false,

@@ -1,7 +1,9 @@
 using NvForge.Core.Abstractions;
 using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
+using NvForge.Core.Models;
 using NvForge.Core.Tweaks;
+using NvForge.Tests.TestDoubles;
 using Xunit;
 
 namespace NvForge.Tests;
@@ -184,6 +186,84 @@ public sealed class SafeTweaksEngineTests : IDisposable
         Assert.True(result.BlockedAdminRequired);
         Assert.Empty(reg.WrittenDwords);
         Assert.Equal(0, drs.WriteCount);
+    }
+
+    [Fact]
+    public async Task RestoreBaseline_WhenBaselineMissing_PreservesMsiModeAndResetsOnlyCustomPriority()
+    {
+        var pci = new FakePciDeviceEnumerator(
+        [
+            new PciDisplayDeviceInfo(NvidiaInstanceId, "NVIDIA GeForce RTX 4070", "Display", "NVIDIA", "OK")
+        ]);
+        var reg = new FakeRegistryOperator();
+        Assert.True(MsiModeSafetyPolicy.TryBuildValidatedRegistryPaths(NvidiaInstanceId, out string msiSubKey, out string affSubKey));
+        reg.SeedValue(RegistryHiveKind.LocalMachine, msiSubKey, MsiModeTweak.MsiSupportedValueName, 1);
+        reg.SeedValue(RegistryHiveKind.LocalMachine, affSubKey, MsiModeTweak.DevicePriorityValueName, (int)MsiDevicePriority.High);
+
+        var logger = new DiagnosticLogger();
+        var service = new SafeTweaksService(
+            pci,
+            reg,
+            new FakeServiceOperator(),
+            new FakeScheduledTaskOperator([]),
+            new FakeNvApiDrsClient(),
+            new WindowsFileSystemOperator(),
+            _env,
+            new FakePrivilegeChecker(isAdmin: true),
+            logger);
+
+        SafeTweaksRestoreResult restore = await service.RestoreBaselineAsync(isDryRun: false);
+
+        Assert.False(restore.UsedSavedBaseline);
+        Assert.Equal(0, restore.ErrorsCount);
+        Assert.Equal(1, reg.GetValue(RegistryHiveKind.LocalMachine, msiSubKey, MsiModeTweak.MsiSupportedValueName));
+        Assert.DoesNotContain(
+            reg.WrittenDwords,
+            w => w.ValueName == MsiModeTweak.MsiSupportedValueName && w.Value == 0);
+        Assert.Null(reg.GetValue(RegistryHiveKind.LocalMachine, affSubKey, MsiModeTweak.DevicePriorityValueName));
+        Assert.Contains(logger.Entries, e => e.Message.Contains("preserving current GPU MSI Mode", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("{ not valid json")]
+    [InlineData("""{"SchemaVersion": 0}""")]
+    public async Task RestoreBaseline_WhenBaselineCorrupted_PreservesMsiModeInsteadOfDisablingIt(string badBaselineJson)
+    {
+        Directory.CreateDirectory(_env.NvForgeBackupsDirectory);
+        File.WriteAllText(Path.Combine(_env.NvForgeBackupsDirectory, TweakSnapshotService.BaselineFileName), badBaselineJson);
+
+        var pci = new FakePciDeviceEnumerator(
+        [
+            new PciDisplayDeviceInfo(NvidiaInstanceId, "NVIDIA GeForce RTX 5080", "Display", "NVIDIA", "OK")
+        ]);
+        var reg = new FakeRegistryOperator();
+        Assert.True(MsiModeSafetyPolicy.TryBuildValidatedRegistryPaths(NvidiaInstanceId, out string msiSubKey, out _));
+        reg.SeedValue(RegistryHiveKind.LocalMachine, msiSubKey, MsiModeTweak.MsiSupportedValueName, 1);
+
+        var logger = new DiagnosticLogger();
+        var service = new SafeTweaksService(
+            pci,
+            reg,
+            new FakeServiceOperator(),
+            new FakeScheduledTaskOperator([]),
+            new FakeNvApiDrsClient(),
+            new WindowsFileSystemOperator(),
+            _env,
+            new FakePrivilegeChecker(isAdmin: true),
+            logger);
+
+        SafeTweaksRestoreResult restore = await service.RestoreBaselineAsync(isDryRun: false);
+
+        Assert.False(restore.UsedSavedBaseline);
+        Assert.Equal(0, restore.ErrorsCount);
+        Assert.Equal(1, reg.GetValue(RegistryHiveKind.LocalMachine, msiSubKey, MsiModeTweak.MsiSupportedValueName));
+        Assert.DoesNotContain(
+            reg.WrittenDwords,
+            w => w.ValueName == MsiModeTweak.MsiSupportedValueName && w.Value == 0);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("corrupted or unreadable", StringComparison.OrdinalIgnoreCase));
+
+        SafeTweaksDesiredConfig preset = SafeTweaksPresets.WindowsAndNvidiaDefaultsForState(null, GpuArchitecture.AdaLovelace);
+        Assert.True(preset.EnableMsiMode);
     }
 
     [Fact]

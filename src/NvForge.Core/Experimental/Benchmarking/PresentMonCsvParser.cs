@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using NvForge.Core.Logging;
@@ -16,18 +17,56 @@ public sealed class PresentMonCsvParser
     [
         "MsBetweenPresents",
         "FrameTime",
-        "MsBetweenDisplayChange",
-        "MsUntilRenderComplete"
+        "MsBetweenDisplayChange"
+    ];
+
+    private static readonly HashSet<string> ExcludedSystemApplications = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "dwm.exe",
+        "NvForge.exe",
+        "NvForge.UI.exe",
+        "explorer.exe",
+        "csrss.exe",
+        "SearchHost.exe",
+        "ShellExperienceHost.exe",
+        "StartMenuExperienceHost.exe"
+    };
+
+    private static readonly string[] DateTimeColumnCandidates =
+    [
+        "CPUStartDateTime",
+        "DateTime",
+        "StartDateTime"
+    ];
+
+    private static readonly string[] MillisecondTimestampCandidates =
+    [
+        "CPUStartTimeInMs",
+        "CPUStartQPCTimeInMs",
+        "QPCTimeInMs",
+        "TimeInMs"
     ];
 
     private readonly IDiagnosticLogger? _logger;
+    private readonly double _qpcFrequencyHz;
 
-    public PresentMonCsvParser(IDiagnosticLogger? logger = null)
+    public PresentMonCsvParser(IDiagnosticLogger? logger = null, double? qpcFrequencyHz = null)
     {
         _logger = logger;
+        _qpcFrequencyHz = qpcFrequencyHz is > 0.0
+            ? qpcFrequencyHz.Value
+            : (Stopwatch.Frequency > 0 ? (double)Stopwatch.Frequency : 10_000_000.0);
     }
 
-    public async Task<PresentMonParseResult> ParseFileAsync(string filePath, CancellationToken cancellationToken = default)
+    public Task<PresentMonParseResult> ParseFileAsync(
+        string filePath,
+        CancellationToken cancellationToken = default) =>
+        ParseFileAsync(filePath, targetProcessFilter: null, cancellationToken);
+
+    public async Task<PresentMonParseResult> ParseFileAsync(
+        string filePath,
+        string? targetProcessFilter,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
@@ -72,14 +111,15 @@ public sealed class PresentMonCsvParser
                 bufferSize: 65536,
                 useAsync: false);
             using var reader = new StreamReader(stream);
-            return ParseReader(reader, fullPath, cancellationToken);
+            return ParseReader(reader, fullPath, cancellationToken, targetProcessFilter);
         }, cancellationToken).ConfigureAwait(false);
     }
 
     public PresentMonParseResult ParseReader(
         TextReader reader,
         string sourcePath = "",
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? targetProcessFilter = null)
     {
         ArgumentNullException.ThrowIfNull(reader);
 
@@ -147,15 +187,21 @@ public sealed class PresentMonCsvParser
 
         int appIdx = headerIndex.TryGetValue("Application", out int aIdx) ? aIdx : -1;
         int timeSecIdx = headerIndex.TryGetValue("TimeInSeconds", out int tIdx) ? tIdx : -1;
+        int cpuStartQpcIdx = headerIndex.TryGetValue("CPUStartQPC", out int qpcV2Idx) ? qpcV2Idx : -1;
+        int qpcTimeIdx = headerIndex.TryGetValue("QPCTime", out int qpcV1Idx) ? qpcV1Idx : -1;
+        int dateTimeIdx = FindFirstColumn(headerIndex, DateTimeColumnCandidates);
+        int msTimestampIdx = FindFirstColumn(headerIndex, MillisecondTimestampCandidates);
 
-        var frameTimesMs = new List<double>(1024);
-        var cpuTimestamps = useCpuStartTimeFallback ? new List<double>(1024) : null;
-        var appCounts = new Dictionary<string, (string Canonical, int Count)>(StringComparer.OrdinalIgnoreCase);
+        string? normalizedTargetFilter = string.IsNullOrWhiteSpace(targetProcessFilter)
+            ? null
+            : targetProcessFilter.Trim();
 
+        var buckets = new Dictionary<string, AppFrameBucket>(StringComparer.OrdinalIgnoreCase);
+        int totalAcceptedRows = 0;
         int skippedRows = 0;
-        double minTimeSec = double.MaxValue;
-        double maxTimeSec = double.MinValue;
-        bool hasTimeSec = false;
+        int explicitlyFilteredOutRows = 0;
+        int excludedSystemRows = 0;
+        int sequence = 0;
 
         string? rowLine;
         while ((rowLine = reader.ReadLine()) is not null)
@@ -168,6 +214,30 @@ public sealed class PresentMonCsvParser
             }
 
             List<string> fields = SplitCsvLine(rowLine);
+
+            string appName = string.Empty;
+            if (appIdx >= 0 && appIdx < fields.Count)
+            {
+                appName = fields[appIdx].Trim();
+            }
+
+            if (appIdx >= 0)
+            {
+                if (normalizedTargetFilter is not null)
+                {
+                    if (!MatchesTargetProcess(appName, normalizedTargetFilter))
+                    {
+                        explicitlyFilteredOutRows++;
+                        continue;
+                    }
+                }
+                else if (IsExcludedSystemApplication(appName))
+                {
+                    excludedSystemRows++;
+                    continue;
+                }
+            }
+
             if (frameTimeColIdx >= fields.Count)
             {
                 skippedRows++;
@@ -180,6 +250,13 @@ public sealed class PresentMonCsvParser
                 continue;
             }
 
+            string bucketKey = appIdx >= 0 ? appName : string.Empty;
+            if (!buckets.TryGetValue(bucketKey, out AppFrameBucket? bucket))
+            {
+                bucket = new AppFrameBucket(appName, sequence++, useCpuStartTimeFallback);
+                buckets[bucketKey] = bucket;
+            }
+
             if (useCpuStartTimeFallback)
             {
                 if (value < 0.0)
@@ -188,18 +265,18 @@ public sealed class PresentMonCsvParser
                     continue;
                 }
 
-                if (cpuTimestamps!.Count > 0 && value <= cpuTimestamps[^1])
+                if (bucket.CpuTimestamps!.Count > 0 && value <= bucket.CpuTimestamps[^1])
                 {
                     skippedRows++;
                     continue;
                 }
 
-                if (cpuTimestamps.Count >= MaxFrames + 1)
+                if (bucket.CpuTimestamps.Count >= MaxFrames + 1)
                 {
                     break;
                 }
 
-                cpuTimestamps.Add(value);
+                bucket.CpuTimestamps.Add(value);
             }
             else
             {
@@ -209,51 +286,70 @@ public sealed class PresentMonCsvParser
                     continue;
                 }
 
-                if (frameTimesMs.Count >= MaxFrames)
+                if (totalAcceptedRows >= MaxFrames)
                 {
                     break;
                 }
 
-                frameTimesMs.Add(value);
+                bucket.FrameTimesMs.Add(value);
+                totalAcceptedRows++;
             }
 
-            if (appIdx >= 0 && appIdx < fields.Count)
+            RecordTimestamps(
+                bucket,
+                fields,
+                timeSecIdx,
+                useCpuStartTimeFallback ? -1 : cpuStartIdx,
+                cpuStartQpcIdx,
+                qpcTimeIdx,
+                dateTimeIdx,
+                msTimestampIdx);
+        }
+
+        if (buckets.Count == 0)
+        {
+            if (normalizedTargetFilter is not null && explicitlyFilteredOutRows > 0)
             {
-                string appName = fields[appIdx].Trim();
-                if (!string.IsNullOrWhiteSpace(appName))
-                {
-                    if (appCounts.TryGetValue(appName, out (string Canonical, int Count) existing))
-                    {
-                        appCounts[appName] = (existing.Canonical, existing.Count + 1);
-                    }
-                    else
-                    {
-                        appCounts[appName] = (appName, 1);
-                    }
-                }
+                return Failure(
+                    sourcePath,
+                    $"No valid frame-time rows matched process filter '{normalizedTargetFilter}' ({explicitlyFilteredOutRows} non-target row(s) filtered out).");
             }
 
-            if (timeSecIdx >= 0 && timeSecIdx < fields.Count &&
-                TryParseFiniteDouble(fields[timeSecIdx], out double timeVal) &&
-                timeVal >= 0.0)
+            if (excludedSystemRows > 0)
             {
-                hasTimeSec = true;
-                if (timeVal < minTimeSec) minTimeSec = timeVal;
-                if (timeVal > maxTimeSec) maxTimeSec = timeVal;
+                return Failure(
+                    sourcePath,
+                    $"No non-system application frame-time rows were found ({excludedSystemRows} desktop/system row(s) excluded).");
+            }
+
+            return Failure(sourcePath, "No valid positive frame-time rows were found in the CSV file.");
+        }
+
+        // Choose the dominant non-system application when multiple applications are present.
+        AppFrameBucket selected = SelectDominantBucket(buckets.Values);
+        int otherAppRowsFiltered = 0;
+        foreach (AppFrameBucket candidate in buckets.Values)
+        {
+            if (!ReferenceEquals(candidate, selected))
+            {
+                otherAppRowsFiltered += candidate.RawRowCount;
             }
         }
 
-        if (useCpuStartTimeFallback && cpuTimestamps is not null)
+        int totalFilteredOutRows = explicitlyFilteredOutRows + excludedSystemRows + otherAppRowsFiltered;
+
+        List<double> frameTimesMs = selected.FrameTimesMs;
+        if (useCpuStartTimeFallback && selected.CpuTimestamps is not null)
         {
-            if (cpuTimestamps.Count < 2)
+            if (selected.CpuTimestamps.Count < 2)
             {
                 return Failure(sourcePath, "CSV contains fewer than 2 valid CPUStartTime samples.");
             }
 
-            var rawDeltas = new List<double>(cpuTimestamps.Count - 1);
-            for (int i = 1; i < cpuTimestamps.Count; i++)
+            var rawDeltas = new List<double>(selected.CpuTimestamps.Count - 1);
+            for (int i = 1; i < selected.CpuTimestamps.Count; i++)
             {
-                double delta = cpuTimestamps[i] - cpuTimestamps[i - 1];
+                double delta = selected.CpuTimestamps[i] - selected.CpuTimestamps[i - 1];
                 if (delta > 0.0 && !double.IsNaN(delta) && !double.IsInfinity(delta))
                 {
                     rawDeltas.Add(delta);
@@ -269,7 +365,7 @@ public sealed class PresentMonCsvParser
                 return Failure(sourcePath, "Unable to derive positive frame deltas from CPUStartTime.");
             }
 
-            var sortedForScale = rawDeltas.ToArray();
+            double[] sortedForScale = rawDeltas.ToArray();
             Array.Sort(sortedForScale);
             double medianDelta = sortedForScale[sortedForScale.Length / 2];
             double multiplier = medianDelta < 1.0 ? 1000.0 : 1.0;
@@ -278,6 +374,17 @@ public sealed class PresentMonCsvParser
             {
                 frameTimesMs.Add(delta * multiplier);
             }
+
+            if (multiplier > 1.0)
+            {
+                selected.RecordCpuStartSeconds(selected.CpuTimestamps[0]);
+                selected.RecordCpuStartSeconds(selected.CpuTimestamps[^1]);
+            }
+            else
+            {
+                selected.RecordTimestampMs(selected.CpuTimestamps[0]);
+                selected.RecordTimestampMs(selected.CpuTimestamps[^1]);
+            }
         }
 
         if (frameTimesMs.Count == 0)
@@ -285,19 +392,20 @@ public sealed class PresentMonCsvParser
             return Failure(sourcePath, "No valid positive frame-time rows were found in the CSV file.");
         }
 
-        string dominantApp = appCounts.Count > 0
-            ? appCounts.Values.OrderByDescending(v => v.Count).First().Canonical
-            : string.Empty;
-
         double sumMs = 0.0;
         for (int i = 0; i < frameTimesMs.Count; i++)
         {
             sumMs += frameTimesMs[i];
         }
 
-        double durationSeconds = hasTimeSec && maxTimeSec > minTimeSec
-            ? maxTimeSec - minTimeSec
-            : sumMs / 1000.0;
+        double durationSeconds = ComputeDurationSeconds(selected, sumMs, _qpcFrequencyHz);
+
+        if (totalFilteredOutRows > 0)
+        {
+            _logger?.LogInfo(
+                "PresentMonParser",
+                $"Filtered out {totalFilteredOutRows} non-target row(s) while isolating '{selected.CanonicalName}' from '{Path.GetFileName(sourcePath)}'.");
+        }
 
         if (skippedRows > 0)
         {
@@ -308,17 +416,18 @@ public sealed class PresentMonCsvParser
 
         _logger?.LogInfo(
             "PresentMonParser",
-            $"Parsed {frameTimesMs.Count} frames from '{Path.GetFileName(sourcePath)}' (column={frameTimeColName}, app='{dominantApp}', duration={durationSeconds:F1}s, skipped={skippedRows}).");
+            $"Parsed {frameTimesMs.Count} frames from '{Path.GetFileName(sourcePath)}' (column={frameTimeColName}, app='{selected.CanonicalName}', duration={durationSeconds:F1}s, filtered={totalFilteredOutRows}, skipped={skippedRows}).");
 
         return new PresentMonParseResult
         {
             Succeeded = true,
             FilePath = sourcePath,
-            ApplicationName = dominantApp,
+            ApplicationName = selected.CanonicalName,
             FrameTimeColumnName = frameTimeColName,
             DurationSeconds = durationSeconds,
             ValidFrameCount = frameTimesMs.Count,
             SkippedRowCount = skippedRows,
+            FilteredRowCount = totalFilteredOutRows,
             FrameTimesMs = frameTimesMs
         };
     }
@@ -370,6 +479,169 @@ public sealed class PresentMonCsvParser
         return fields;
     }
 
+    private static int FindFirstColumn(Dictionary<string, int> headerIndex, string[] candidates)
+    {
+        foreach (string candidate in candidates)
+        {
+            if (headerIndex.TryGetValue(candidate, out int idx))
+            {
+                return idx;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool MatchesTargetProcess(string rowApplication, string targetFilter)
+    {
+        if (string.IsNullOrWhiteSpace(rowApplication))
+        {
+            return false;
+        }
+
+        string rowExe = Path.GetFileName(rowApplication.Trim());
+        string targetExe = Path.GetFileName(targetFilter.Trim());
+
+        if (string.Equals(rowExe, targetExe, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!targetExe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(rowExe, targetExe + ".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!rowExe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(rowExe + ".exe", targetExe, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsExcludedSystemApplication(string rowApplication)
+    {
+        if (string.IsNullOrWhiteSpace(rowApplication))
+        {
+            return false;
+        }
+
+        string fileName = Path.GetFileName(rowApplication.Trim());
+        return ExcludedSystemApplications.Contains(fileName);
+    }
+
+    private static void RecordTimestamps(
+        AppFrameBucket bucket,
+        List<string> fields,
+        int timeSecIdx,
+        int cpuStartIdx,
+        int cpuStartQpcIdx,
+        int qpcTimeIdx,
+        int dateTimeIdx,
+        int msTimestampIdx)
+    {
+        if (timeSecIdx >= 0 && timeSecIdx < fields.Count &&
+            TryParseFiniteDouble(fields[timeSecIdx], out double timeSec) &&
+            timeSec >= 0.0)
+        {
+            bucket.RecordTimeInSeconds(timeSec);
+        }
+
+        if (cpuStartIdx >= 0 && cpuStartIdx < fields.Count)
+        {
+            string rawCpuStart = fields[cpuStartIdx].Trim();
+            if (TryParseFiniteDouble(rawCpuStart, out double cpuSec) && cpuSec >= 0.0)
+            {
+                bucket.RecordCpuStartSeconds(cpuSec);
+            }
+            else if (TryParseTimestampDateTime(rawCpuStart, out DateTime cpuDt))
+            {
+                bucket.RecordDateTime(cpuDt);
+            }
+        }
+
+        if (dateTimeIdx >= 0 && dateTimeIdx < fields.Count &&
+            TryParseTimestampDateTime(fields[dateTimeIdx], out DateTime dt))
+        {
+            bucket.RecordDateTime(dt);
+        }
+
+        if (msTimestampIdx >= 0 && msTimestampIdx < fields.Count &&
+            TryParseFiniteDouble(fields[msTimestampIdx], out double msVal) &&
+            msVal >= 0.0)
+        {
+            bucket.RecordTimestampMs(msVal);
+        }
+
+        if (cpuStartQpcIdx >= 0 && cpuStartQpcIdx < fields.Count &&
+            TryParseFiniteDouble(fields[cpuStartQpcIdx], out double qpcV2) &&
+            qpcV2 >= 0.0)
+        {
+            bucket.RecordCpuStartQpc(qpcV2);
+        }
+        else if (qpcTimeIdx >= 0 && qpcTimeIdx < fields.Count &&
+                 TryParseFiniteDouble(fields[qpcTimeIdx], out double qpcV1) &&
+                 qpcV1 >= 0.0)
+        {
+            bucket.RecordLegacyQpc(qpcV1);
+        }
+    }
+
+    private static double ComputeDurationSeconds(AppFrameBucket bucket, double sumMs, double qpcFrequencyHz)
+    {
+        if (bucket.HasTimeInSeconds && bucket.MaxTimeInSeconds > bucket.MinTimeInSeconds)
+        {
+            return bucket.MaxTimeInSeconds - bucket.MinTimeInSeconds;
+        }
+
+        if (bucket.HasCpuStartSeconds && bucket.MaxCpuStartSeconds > bucket.MinCpuStartSeconds)
+        {
+            return bucket.MaxCpuStartSeconds - bucket.MinCpuStartSeconds;
+        }
+
+        if (bucket.HasDateTime && bucket.MaxDateTime > bucket.MinDateTime)
+        {
+            return (bucket.MaxDateTime - bucket.MinDateTime).TotalSeconds;
+        }
+
+        if (bucket.HasTimestampMs && bucket.MaxTimestampMs > bucket.MinTimestampMs)
+        {
+            return (bucket.MaxTimestampMs - bucket.MinTimestampMs) / 1000.0;
+        }
+
+        if (bucket.HasCpuStartQpc && bucket.MaxCpuStartQpc > bucket.MinCpuStartQpc)
+        {
+            return (bucket.MaxCpuStartQpc - bucket.MinCpuStartQpc) / qpcFrequencyHz;
+        }
+
+        if (bucket.HasLegacyQpc && bucket.MaxLegacyQpc > bucket.MinLegacyQpc)
+        {
+            double delta = bucket.MaxLegacyQpc - bucket.MinLegacyQpc;
+            return bucket.LegacyQpcHasFractional ? delta : delta / qpcFrequencyHz;
+        }
+
+        return sumMs / 1000.0;
+    }
+
+    private static AppFrameBucket SelectDominantBucket(IEnumerable<AppFrameBucket> buckets)
+    {
+        AppFrameBucket? best = null;
+        foreach (AppFrameBucket candidate in buckets)
+        {
+            if (best is null ||
+                candidate.RawRowCount > best.RawRowCount ||
+                (candidate.RawRowCount == best.RawRowCount && candidate.FirstSeenOrder < best.FirstSeenOrder))
+            {
+                best = candidate;
+            }
+        }
+
+        return best!;
+    }
+
     private static bool TryParseFiniteDouble(string raw, out double value)
     {
         if (double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value))
@@ -380,10 +652,114 @@ public sealed class PresentMonCsvParser
         return false;
     }
 
+    private static bool TryParseTimestampDateTime(string raw, out DateTime value)
+    {
+        string trimmed = raw.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            value = default;
+            return false;
+        }
+
+        return DateTime.TryParse(
+            trimmed,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out value);
+    }
+
     private static PresentMonParseResult Failure(string filePath, string message) => new()
     {
         Succeeded = false,
         FilePath = filePath,
         ErrorMessage = message
     };
+
+    private sealed class AppFrameBucket
+    {
+        public AppFrameBucket(string canonicalName, int firstSeenOrder, bool useCpuStartTimeFallback)
+        {
+            CanonicalName = canonicalName;
+            FirstSeenOrder = firstSeenOrder;
+            FrameTimesMs = new List<double>(1024);
+            CpuTimestamps = useCpuStartTimeFallback ? new List<double>(1024) : null;
+        }
+
+        public string CanonicalName { get; }
+        public int FirstSeenOrder { get; }
+        public List<double> FrameTimesMs { get; }
+        public List<double>? CpuTimestamps { get; }
+        public int RawRowCount => CpuTimestamps?.Count ?? FrameTimesMs.Count;
+
+        public bool HasTimeInSeconds { get; private set; }
+        public double MinTimeInSeconds { get; private set; } = double.MaxValue;
+        public double MaxTimeInSeconds { get; private set; } = double.MinValue;
+
+        public bool HasCpuStartSeconds { get; private set; }
+        public double MinCpuStartSeconds { get; private set; } = double.MaxValue;
+        public double MaxCpuStartSeconds { get; private set; } = double.MinValue;
+
+        public bool HasDateTime { get; private set; }
+        public DateTime MinDateTime { get; private set; } = DateTime.MaxValue;
+        public DateTime MaxDateTime { get; private set; } = DateTime.MinValue;
+
+        public bool HasTimestampMs { get; private set; }
+        public double MinTimestampMs { get; private set; } = double.MaxValue;
+        public double MaxTimestampMs { get; private set; } = double.MinValue;
+
+        public bool HasCpuStartQpc { get; private set; }
+        public double MinCpuStartQpc { get; private set; } = double.MaxValue;
+        public double MaxCpuStartQpc { get; private set; } = double.MinValue;
+
+        public bool HasLegacyQpc { get; private set; }
+        public double MinLegacyQpc { get; private set; } = double.MaxValue;
+        public double MaxLegacyQpc { get; private set; } = double.MinValue;
+        public bool LegacyQpcHasFractional { get; private set; }
+
+        public void RecordTimeInSeconds(double v)
+        {
+            HasTimeInSeconds = true;
+            if (v < MinTimeInSeconds) MinTimeInSeconds = v;
+            if (v > MaxTimeInSeconds) MaxTimeInSeconds = v;
+        }
+
+        public void RecordCpuStartSeconds(double v)
+        {
+            HasCpuStartSeconds = true;
+            if (v < MinCpuStartSeconds) MinCpuStartSeconds = v;
+            if (v > MaxCpuStartSeconds) MaxCpuStartSeconds = v;
+        }
+
+        public void RecordDateTime(DateTime dt)
+        {
+            HasDateTime = true;
+            if (dt < MinDateTime) MinDateTime = dt;
+            if (dt > MaxDateTime) MaxDateTime = dt;
+        }
+
+        public void RecordTimestampMs(double v)
+        {
+            HasTimestampMs = true;
+            if (v < MinTimestampMs) MinTimestampMs = v;
+            if (v > MaxTimestampMs) MaxTimestampMs = v;
+        }
+
+        public void RecordCpuStartQpc(double v)
+        {
+            HasCpuStartQpc = true;
+            if (v < MinCpuStartQpc) MinCpuStartQpc = v;
+            if (v > MaxCpuStartQpc) MaxCpuStartQpc = v;
+        }
+
+        public void RecordLegacyQpc(double v)
+        {
+            HasLegacyQpc = true;
+            if (v < MinLegacyQpc) MinLegacyQpc = v;
+            if (v > MaxLegacyQpc) MaxLegacyQpc = v;
+            if (Math.Abs(v - Math.Truncate(v)) > 1e-9)
+            {
+                LegacyQpcHasFractional = true;
+            }
+        }
+    }
 }

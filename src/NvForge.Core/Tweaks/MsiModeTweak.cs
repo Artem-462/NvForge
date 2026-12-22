@@ -142,6 +142,63 @@ public sealed class MsiModeTweak
         return (applied, rejected, changed);
     }
 
+    public (int Restored, int Rejected, bool Changed) RestoreWithoutBaseline(
+        IReadOnlyList<MsiModeDeviceState> targetDevices,
+        bool isDryRun)
+    {
+        ArgumentNullException.ThrowIfNull(targetDevices);
+
+        int restored = 0;
+        int rejected = 0;
+        bool changed = false;
+
+        foreach (MsiModeDeviceState device in targetDevices)
+        {
+            if (!MsiModeSafetyPolicy.TryBuildValidatedRegistryPaths(
+                    device.DeviceInstanceId,
+                    out _,
+                    out string affinitySubKey))
+            {
+                rejected++;
+                _logger.LogError("SafeTweaks.MSI", $"[BLOCKED] Rejected non-NVIDIA or unsafe PCI device path '{device.DeviceInstanceId}'.");
+                continue;
+            }
+
+            bool modernInfDefault = SafeTweaksPresets.IsDriverDefaultMsiEnabledForDeviceName(device.DeviceName);
+            string currentMsiDesc = device.RawMsiSupported.HasValue
+                ? device.RawMsiSupported.Value.ToString(CultureInfo.InvariantCulture)
+                : "<unset>";
+
+            _logger.LogInfo(
+                "SafeTweaks.MSI",
+                $"Preserving current MSISupported={currentMsiDesc} on '{device.DeviceInstanceId}' ({device.DeviceName}, driverInfDefaultMsi={modernInfDefault}) because no valid baseline snapshot is available.");
+
+            if (device.Priority == MsiDevicePriority.Undefined)
+            {
+                continue;
+            }
+
+            if (isDryRun)
+            {
+                _logger.LogInfo(
+                    "SafeTweaks.MSI",
+                    $"[DRY-RUN] Would reset {DevicePriorityValueName} to Undefined on '{device.DeviceInstanceId}' while preserving {MsiSupportedValueName}.");
+                restored++;
+                changed = true;
+                continue;
+            }
+
+            _registry.DeleteValue(RegistryHiveKind.LocalMachine, affinitySubKey, DevicePriorityValueName);
+            _logger.LogInfo(
+                "SafeTweaks.MSI",
+                $"[OK] Reset {DevicePriorityValueName} to Undefined on '{device.DeviceInstanceId}' while preserving {MsiSupportedValueName}.");
+            restored++;
+            changed = true;
+        }
+
+        return (restored, rejected, changed);
+    }
+
     public (int Restored, int Rejected, bool Changed) RestoreFromBaseline(
         IReadOnlyList<MsiDeviceBaselineEntry> entries,
         bool isDryRun)

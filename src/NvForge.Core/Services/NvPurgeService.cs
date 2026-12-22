@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Management;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using NvForge.Core.Abstractions;
 using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
@@ -8,13 +10,15 @@ using NvForge.Core.Models;
 namespace NvForge.Core.Services;
 
 /// <summary>
-/// Open-source, strictly NVIDIA-only driver uninstaller with Dry-Run preview,
-/// Safe Mode checks, restore point integration, and Windows Update policy backup/restore.
+/// NVIDIA-only driver uninstaller with Dry-Run simulation, Safe Mode checks,
+/// restore point integration, and Windows Update policy backup/restore.
 /// </summary>
-public sealed class NvPurgeService
+public sealed partial class NvPurgeService
 {
     public const string DriverSearchingRegistryPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching";
     public const string SearchOrderConfigValueName = "SearchOrderConfig";
+    public const int PnpUtilRebootRequiredExitCode = 3010;
+
     private const string WindowsUpdateBackupFileName = "wu_driver_policy_backup.json";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -33,6 +37,7 @@ public sealed class NvPurgeService
     private readonly IPrivilegeChecker _privilegeChecker;
     private readonly IEnvironmentPathProvider _env;
     private readonly IDiagnosticLogger _logger;
+    private readonly Func<string, BitLockerProtectionState> _bitLockerFallbackProbe;
 
     public NvPurgeService(
         IPnpDriverEnumerator pnpDriverEnumerator,
@@ -45,7 +50,8 @@ public sealed class NvPurgeService
         IRestorePointProvider restorePointProvider,
         IPrivilegeChecker privilegeChecker,
         IEnvironmentPathProvider env,
-        IDiagnosticLogger logger)
+        IDiagnosticLogger logger,
+        Func<string, BitLockerProtectionState>? bitLockerFallbackProbe = null)
     {
         _pnpDriverEnumerator = pnpDriverEnumerator ?? throw new ArgumentNullException(nameof(pnpDriverEnumerator));
         _serviceOperator = serviceOperator ?? throw new ArgumentNullException(nameof(serviceOperator));
@@ -58,6 +64,7 @@ public sealed class NvPurgeService
         _privilegeChecker = privilegeChecker ?? throw new ArgumentNullException(nameof(privilegeChecker));
         _env = env ?? throw new ArgumentNullException(nameof(env));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _bitLockerFallbackProbe = bitLockerFallbackProbe ?? ProbeBitLockerViaWmiSafe;
     }
 
     public async Task<NvPurgePlan> ScanPurgePlanAsync(CancellationToken cancellationToken = default)
@@ -67,13 +74,27 @@ public sealed class NvPurgeService
         WindowsBootMode bootMode = _bootModeProvider.GetBootMode();
         bool isAdmin = _privilegeChecker.IsAdministrator();
 
-        IReadOnlyList<PnpDriverPackageInfo> rawDrivers =
-            await _pnpDriverEnumerator.EnumerateSignedDriversAsync(cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<PnpDriverPackageInfo> wmiDrivers = Array.Empty<PnpDriverPackageInfo>();
+        try
+        {
+            wmiDrivers = await _pnpDriverEnumerator.EnumerateSignedDriversAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("NvPurge", $"WMI signed driver query failed ({ex.GetType().Name}); falling back to pnputil /enum-drivers: {ex.Message}");
+        }
+
+        IReadOnlyList<PnpDriverPackageInfo> driverStorePackages =
+            await EnumerateDriverStorePackagesAsync(cancellationToken).ConfigureAwait(false);
 
         var drivers = new List<PurgeDriverPackageItem>();
         var seenInfNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (PnpDriverPackageInfo pkg in rawDrivers)
+        foreach (PnpDriverPackageInfo pkg in wmiDrivers.Concat(driverStorePackages))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!NvPurgeSafetyPolicy.IsAllowedDriverPackage(pkg))
@@ -173,6 +194,107 @@ public sealed class NvPurgeService
             registryRoots);
     }
 
+    public async Task<BitLockerStatusInfo> CheckSystemDriveBitLockerStatusAsync(CancellationToken cancellationToken = default)
+    {
+        string driveLetter = ResolveSystemDriveLetter(_env.SystemDriveRoot);
+
+        try
+        {
+            CommandExecutionResult cmdResult = await _commandRunner.RunAsync(
+                WindowsSystemPaths.ManageBde,
+                ["-status", driveLetter],
+                timeout: TimeSpan.FromSeconds(10),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (cmdResult.IsSuccess && !string.IsNullOrWhiteSpace(cmdResult.StandardOutput))
+            {
+                BitLockerProtectionState parsed = ParseManageBdeStatusOutput(cmdResult.StandardOutput);
+                if (parsed != BitLockerProtectionState.Unknown)
+                {
+                    return new BitLockerStatusInfo(parsed, $"manage-bde -status {driveLetter}: {parsed}");
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("NvPurge", $"Read-only manage-bde BitLocker check failed for {driveLetter}: {ex.Message}");
+        }
+
+        try
+        {
+            BitLockerProtectionState wmiState = _bitLockerFallbackProbe(driveLetter);
+            if (wmiState != BitLockerProtectionState.Unknown)
+            {
+                return new BitLockerStatusInfo(wmiState, $"WMI BitLocker status ({driveLetter}): {wmiState}");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("NvPurge", $"WMI BitLocker fallback check unavailable for {driveLetter}: {ex.Message}");
+        }
+
+        return new BitLockerStatusInfo(
+            BitLockerProtectionState.Unknown,
+            $"Unable to determine BitLocker protection status for {driveLetter} (elevation may be required).");
+    }
+
+    public static BitLockerProtectionState ParseManageBdeStatusOutput(string? output)
+    {
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return BitLockerProtectionState.Unknown;
+        }
+
+        bool explicitProtectionOn =
+            output.Contains("Protection On", StringComparison.OrdinalIgnoreCase) ||
+            output.Contains("Защита включена", StringComparison.OrdinalIgnoreCase) ||
+            output.Contains("Захист увімкнено", StringComparison.OrdinalIgnoreCase);
+
+        if (explicitProtectionOn)
+        {
+            return BitLockerProtectionState.On;
+        }
+
+        bool explicitProtectionOff =
+            output.Contains("Protection Off", StringComparison.OrdinalIgnoreCase) ||
+            output.Contains("Защита отключена", StringComparison.OrdinalIgnoreCase) ||
+            output.Contains("Захист вимкнено", StringComparison.OrdinalIgnoreCase);
+
+        Match pctMatch = EncryptedPercentRegex().Match(output);
+        double? percentEncrypted = null;
+        if (pctMatch.Success)
+        {
+            string normalizedNum = pctMatch.Groups[1].Value.Replace(',', '.');
+            if (double.TryParse(normalizedNum, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedPct))
+            {
+                percentEncrypted = parsedPct;
+            }
+        }
+
+        if (explicitProtectionOff)
+        {
+            return percentEncrypted is > 0.0 ? BitLockerProtectionState.On : BitLockerProtectionState.Off;
+        }
+
+        if (percentEncrypted is > 0.0)
+        {
+            return BitLockerProtectionState.On;
+        }
+
+        if (output.Contains("Fully Decrypted", StringComparison.OrdinalIgnoreCase) ||
+            output.Contains("Полностью расшифрован", StringComparison.OrdinalIgnoreCase) ||
+            output.Contains("Повністю розшифровано", StringComparison.OrdinalIgnoreCase))
+        {
+            return BitLockerProtectionState.Off;
+        }
+
+        return BitLockerProtectionState.Unknown;
+    }
+
     public WindowsUpdateDriverPolicyStatus GetWindowsUpdateDriverPolicyStatus()
     {
         int? currentValue = ReadRegistryDword(
@@ -215,7 +337,7 @@ public sealed class NvPurgeService
 
         if (!_privilegeChecker.IsAdministrator())
         {
-            _logger.LogError("NvPurge", "[ERROR] Administrator privileges are required to restore Windows Update driver policy.");
+            _logger.LogError("NvPurge", "Administrator privileges are required to restore Windows Update driver policy.");
             return Task.FromResult(false);
         }
 
@@ -254,7 +376,7 @@ public sealed class NvPurgeService
         }
         catch (Exception ex)
         {
-            _logger.LogError("NvPurge", $"[ERROR] Failed to restore Windows Update driver policy: {ex.Message}");
+            _logger.LogError("NvPurge", $"Failed to restore Windows Update driver policy: {ex.Message}");
             return Task.FromResult(false);
         }
     }
@@ -264,6 +386,21 @@ public sealed class NvPurgeService
         bool isDryRun,
         CancellationToken cancellationToken = default)
     {
+        if (enableSafeMode)
+        {
+            BitLockerStatusInfo bitLocker = await CheckSystemDriveBitLockerStatusAsync(cancellationToken).ConfigureAwait(false);
+            if (bitLocker.ProtectionState == BitLockerProtectionState.On)
+            {
+                _logger.LogWarning(
+                    "NvPurge",
+                    $"BitLocker protection is ON ({bitLocker.SummaryDetail}). Ensure your 48-digit BitLocker recovery key and Windows/Microsoft account password are available before rebooting into Safe Mode.");
+            }
+            else
+            {
+                _logger.LogInfo("NvPurge", $"BitLocker pre-check before Safe Boot: {bitLocker.SummaryDetail}");
+            }
+        }
+
         string[] args = enableSafeMode
             ? ["/set", "{current}", "safeboot", "minimal"]
             : ["/deletevalue", "{current}", "safeboot"];
@@ -276,7 +413,7 @@ public sealed class NvPurgeService
 
         if (!_privilegeChecker.IsAdministrator())
         {
-            _logger.LogError("NvPurge", "[ERROR] Administrator privileges are required to modify Safe Mode boot configuration.");
+            _logger.LogError("NvPurge", "Administrator privileges are required to modify Safe Mode boot configuration.");
             return false;
         }
 
@@ -292,7 +429,7 @@ public sealed class NvPurgeService
         }
 
         string errDetail = string.IsNullOrWhiteSpace(result.StandardError) ? result.StandardOutput : result.StandardError;
-        _logger.LogError("NvPurge", $"[ERROR] bcdedit.exe exited with {result.ExitCode}: {errDetail.Trim()}");
+        _logger.LogError("NvPurge", $"bcdedit.exe exited with {result.ExitCode}: {errDetail.Trim()}");
         return false;
     }
 
@@ -313,7 +450,7 @@ public sealed class NvPurgeService
             if (currentBootMode == WindowsBootMode.Normal && !options.UnlockNormalModeOverride)
             {
                 const string blockMsg = "Live NvPurge execution is blocked in Normal Windows Boot Mode. Boot into Safe Mode or enable the Normal Mode Override explicitly.";
-                _logger.LogError("NvPurge", $"[ERROR] {blockMsg}");
+                _logger.LogError("NvPurge", blockMsg);
                 return new NvPurgeExecutionResult
                 {
                     WasDryRun = false,
@@ -326,7 +463,7 @@ public sealed class NvPurgeService
             if (!_privilegeChecker.IsAdministrator())
             {
                 const string adminMsg = "Administrator privileges are required for Live NvPurge execution. Restart NvForge as Administrator or use Dry-Run Mode.";
-                _logger.LogError("NvPurge", $"[ERROR] {adminMsg}");
+                _logger.LogError("NvPurge", adminMsg);
                 return new NvPurgeExecutionResult
                 {
                     WasDryRun = false,
@@ -339,7 +476,7 @@ public sealed class NvPurgeService
 
         bool isDryRun = options.IsDryRun;
         string modeTag = isDryRun ? "[DRY-RUN]" : "[LIVE]";
-        _logger.LogInfo("NvPurge", $"{modeTag} Starting 7-step NvPurge workflow...");
+        _logger.LogInfo("NvPurge", $"{modeTag} Starting NvPurge workflow...");
 
         bool restorePointCreated = false;
         string? snapshotPath = null;
@@ -347,6 +484,7 @@ public sealed class NvPurgeService
         int servicesDeleted = 0;
         int tasksDeleted = 0;
         int driversRemoved = 0;
+        int driversPendingReboot = 0;
         int directoriesProcessed = 0;
         int filesDeleted = 0;
         int filesSkipped = 0;
@@ -355,15 +493,14 @@ public sealed class NvPurgeService
         int rejectedUnsafe = 0;
         int errors = 0;
 
-        // Step 1: Create Windows System Restore Point
         ReportStep(progress, 1, totalSteps, "System Restore Point", "Preparing restore point...");
         if (!options.CreateRestorePoint)
         {
-            _logger.LogInfo("NvPurge", "[SKIP] Step 1/7: System Restore Point unchecked by user.");
+            _logger.LogInfo("NvPurge", "[SKIP] System Restore Point unchecked by user.");
         }
         else if (isDryRun)
         {
-            _logger.LogInfo("NvPurge", "[DRY-RUN] Step 1/7: Would create Windows System Restore Point 'NvForge Pre-Purge'.");
+            _logger.LogInfo("NvPurge", "[DRY-RUN] Would create Windows System Restore Point 'NvForge Pre-Purge'.");
         }
         else
         {
@@ -374,26 +511,25 @@ public sealed class NvPurgeService
             if (rp.Succeeded)
             {
                 restorePointCreated = true;
-                _logger.LogInfo("NvPurge", $"[OK] Step 1/7: {rp.Message}");
+                _logger.LogInfo("NvPurge", $"[OK] {rp.Message}");
             }
             else
             {
-                _logger.LogWarning("NvPurge", $"[SKIP] Step 1/7: {rp.Message}");
+                _logger.LogWarning("NvPurge", $"[SKIP] {rp.Message}");
             }
         }
 
-        // Step 2: Export JSON backup snapshot of registry roots & WU policy
         ReportStep(progress, 2, totalSteps, "Registry JSON Snapshot", "Exporting backup snapshot...");
         string timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
         string candidateSnapshotPath = Path.Combine(_env.NvForgeBackupsDirectory, $"nvpurge_snapshot_{timestamp}.json");
         if (!options.ExportRegistrySnapshot)
         {
-            _logger.LogInfo("NvPurge", "[SKIP] Step 2/7: Registry JSON snapshot unchecked by user.");
+            _logger.LogInfo("NvPurge", "[SKIP] Registry JSON snapshot unchecked by user.");
         }
         else if (isDryRun)
         {
             snapshotPath = candidateSnapshotPath;
-            _logger.LogInfo("NvPurge", $"[DRY-RUN] Step 2/7: Would export JSON backup snapshot to '{candidateSnapshotPath}'.");
+            _logger.LogInfo("NvPurge", $"[DRY-RUN] Would export JSON backup snapshot to '{candidateSnapshotPath}'.");
         }
         else
         {
@@ -405,7 +541,7 @@ public sealed class NvPurgeService
                     if (!NvPurgeSafetyPolicy.IsAllowedRegistryRoot(regRoot.Hive, regRoot.SubKeyPath))
                     {
                         rejectedUnsafe++;
-                        _logger.LogError("NvPurge", $"[ERROR] Rejected non-allowlisted registry root during snapshot: {regRoot.DisplayPath}");
+                        _logger.LogError("NvPurge", $"Rejected non-allowlisted registry root during snapshot: {regRoot.DisplayPath}");
                         continue;
                     }
 
@@ -422,24 +558,23 @@ public sealed class NvPurgeService
                 _fileSystem.CreateDirectory(_env.NvForgeBackupsDirectory);
                 _fileSystem.WriteAllText(candidateSnapshotPath, JsonSerializer.Serialize(snapshotPayload, JsonOptions));
                 snapshotPath = candidateSnapshotPath;
-                _logger.LogInfo("NvPurge", $"[OK] Step 2/7: Exported pre-purge JSON snapshot to '{candidateSnapshotPath}'.");
+                _logger.LogInfo("NvPurge", $"[OK] Exported pre-purge JSON snapshot to '{candidateSnapshotPath}'.");
             }
             catch (Exception ex)
             {
                 errors++;
-                _logger.LogError("NvPurge", $"[ERROR] Step 2/7: Failed to export JSON snapshot: {ex.Message}");
+                _logger.LogError("NvPurge", $"Failed to export JSON snapshot: {ex.Message}");
             }
         }
 
-        // Step 3: Pause Windows Update automatic driver installation
         ReportStep(progress, 3, totalSteps, "Windows Update Driver Policy", "Pausing automatic driver updates...");
         if (!options.PauseWindowsUpdateDrivers)
         {
-            _logger.LogInfo("NvPurge", "[SKIP] Step 3/7: Pause Windows Update driver auto-install unchecked by user.");
+            _logger.LogInfo("NvPurge", "[SKIP] Pause Windows Update driver auto-install unchecked by user.");
         }
         else if (isDryRun)
         {
-            _logger.LogInfo("NvPurge", $@"[DRY-RUN] Step 3/7: Would save original SearchOrderConfig and set HKLM\{DriverSearchingRegistryPath}\{SearchOrderConfigValueName} = 0.");
+            _logger.LogInfo("NvPurge", $@"[DRY-RUN] Would save original SearchOrderConfig and set HKLM\{DriverSearchingRegistryPath}\{SearchOrderConfigValueName} = 0.");
         }
         else
         {
@@ -473,20 +608,19 @@ public sealed class NvPurgeService
                     0);
 
                 wuPaused = true;
-                _logger.LogInfo("NvPurge", $@"[OK] Step 3/7: Set HKLM\{DriverSearchingRegistryPath}\{SearchOrderConfigValueName} = 0 (original backed up).");
+                _logger.LogInfo("NvPurge", $@"[OK] Set HKLM\{DriverSearchingRegistryPath}\{SearchOrderConfigValueName} = 0 (original backed up).");
             }
             catch (Exception ex)
             {
                 errors++;
-                _logger.LogError("NvPurge", $"[ERROR] Step 3/7: Failed to pause Windows Update driver policy: {ex.Message}");
+                _logger.LogError("NvPurge", $"Failed to pause Windows Update driver policy: {ex.Message}");
             }
         }
 
-        // Step 4: Stop & Delete Verified Services and Scheduled Tasks
         ReportStep(progress, 4, totalSteps, "Services & Scheduled Tasks", "Processing NVIDIA services and tasks...");
         if (!options.RemoveServices)
         {
-            _logger.LogInfo("NvPurge", "[SKIP] Step 4a/7: NVIDIA service removal unchecked by user.");
+            _logger.LogInfo("NvPurge", "[SKIP] NVIDIA service removal unchecked by user.");
         }
         else
         {
@@ -496,7 +630,7 @@ public sealed class NvPurgeService
                 if (!NvPurgeSafetyPolicy.IsAllowedService(svc.ServiceName))
                 {
                     rejectedUnsafe++;
-                    _logger.LogError("NvPurge", $"[ERROR] Blocked non-allowlisted service '{svc.ServiceName}'.");
+                    _logger.LogError("NvPurge", $"Blocked non-allowlisted service '{svc.ServiceName}'.");
                     continue;
                 }
 
@@ -525,14 +659,14 @@ public sealed class NvPurgeService
                 else
                 {
                     errors++;
-                    _logger.LogError("NvPurge", $"[ERROR] Failed to delete service '{svc.ServiceName}'.");
+                    _logger.LogError("NvPurge", $"Failed to delete service '{svc.ServiceName}'.");
                 }
             }
         }
 
         if (!options.RemoveScheduledTasks)
         {
-            _logger.LogInfo("NvPurge", "[SKIP] Step 4b/7: NVIDIA scheduled task removal unchecked by user.");
+            _logger.LogInfo("NvPurge", "[SKIP] NVIDIA scheduled task removal unchecked by user.");
         }
         else
         {
@@ -542,7 +676,7 @@ public sealed class NvPurgeService
                 if (!NvPurgeSafetyPolicy.IsAllowedScheduledTask(task.TaskPath, task.TaskName))
                 {
                     rejectedUnsafe++;
-                    _logger.LogError("NvPurge", $"[ERROR] Blocked non-allowlisted scheduled task '{task.TaskPath}'.");
+                    _logger.LogError("NvPurge", $"Blocked non-allowlisted scheduled task '{task.TaskPath}'.");
                     continue;
                 }
 
@@ -561,16 +695,15 @@ public sealed class NvPurgeService
                 else
                 {
                     errors++;
-                    _logger.LogError("NvPurge", $"[ERROR] Failed to delete scheduled task '{task.TaskPath}'.");
+                    _logger.LogError("NvPurge", $"Failed to delete scheduled task '{task.TaskPath}'.");
                 }
             }
         }
 
-        // Step 5: Remove Verified NVIDIA Driver Packages via pnputil
         ReportStep(progress, 5, totalSteps, "Driver Store Packages", "Removing verified NVIDIA INF packages...");
         if (!options.RemoveDriverPackages)
         {
-            _logger.LogInfo("NvPurge", "[SKIP] Step 5/7: Driver package removal unchecked by user.");
+            _logger.LogInfo("NvPurge", "[SKIP] Driver package removal unchecked by user.");
         }
         else
         {
@@ -589,7 +722,7 @@ public sealed class NvPurgeService
                 if (!NvPurgeSafetyPolicy.IsAllowedDriverPackage(probeRecord))
                 {
                     rejectedUnsafe++;
-                    _logger.LogError("NvPurge", $"[ERROR] Blocked unsafe/non-NVIDIA driver package '{pkg.InfName}' ({pkg.Manufacturer} / {pkg.DeviceName}).");
+                    _logger.LogError("NvPurge", $"Blocked unsafe/non-NVIDIA driver package '{pkg.InfName}' ({pkg.Manufacturer} / {pkg.DeviceName}).");
                     continue;
                 }
 
@@ -610,19 +743,26 @@ public sealed class NvPurgeService
                     driversRemoved++;
                     _logger.LogInfo("NvPurge", $"[OK] Removed driver package '{cleanInf}' ({pkg.DeviceName}).");
                 }
+                else if (!cmdResult.TimedOut && cmdResult.ExitCode == PnpUtilRebootRequiredExitCode)
+                {
+                    driversRemoved++;
+                    driversPendingReboot++;
+                    _logger.LogInfo(
+                        "NvPurge",
+                        $"[OK] Removed driver package '{cleanInf}' ({pkg.DeviceName}); Windows requires a reboot to complete cleanup (pnputil exit 3010).");
+                }
                 else
                 {
                     errors++;
-                    _logger.LogError("NvPurge", $"[ERROR] pnputil.exe failed for '{cleanInf}' (exit {cmdResult.ExitCode}).");
+                    _logger.LogError("NvPurge", $"pnputil.exe failed for '{cleanInf}' (exit {cmdResult.ExitCode}).");
                 }
             }
         }
 
-        // Step 6: Remove Verified NVIDIA Folders
         ReportStep(progress, 6, totalSteps, "NVIDIA Directories", "Cleaning verified NVIDIA directories...");
         if (!options.RemoveDirectories)
         {
-            _logger.LogInfo("NvPurge", "[SKIP] Step 6/7: Directory cleanup unchecked by user.");
+            _logger.LogInfo("NvPurge", "[SKIP] Directory cleanup unchecked by user.");
         }
         else
         {
@@ -632,7 +772,7 @@ public sealed class NvPurgeService
                 if (!NvPurgeSafetyPolicy.IsAllowedDirectory(dir.DirectoryPath, _env))
                 {
                     rejectedUnsafe++;
-                    _logger.LogError("NvPurge", $"[ERROR] Blocked non-allowlisted directory '{dir.DirectoryPath}'.");
+                    _logger.LogError("NvPurge", $"Blocked non-allowlisted directory '{dir.DirectoryPath}'.");
                     continue;
                 }
 
@@ -660,7 +800,7 @@ public sealed class NvPurgeService
 
                 foreach (string err in cleanup.ErrorMessages)
                 {
-                    _logger.LogError("NvPurge", $"[ERROR] Directory cleanup error: {err}");
+                    _logger.LogError("NvPurge", $"Directory cleanup error: {err}");
                 }
 
                 _logger.LogInfo(
@@ -669,11 +809,10 @@ public sealed class NvPurgeService
             }
         }
 
-        // Step 7: Remove Verified NVIDIA Registry Keys
         ReportStep(progress, 7, totalSteps, "NVIDIA Registry Roots", "Removing verified NVIDIA registry keys...");
         if (!options.RemoveRegistryKeys)
         {
-            _logger.LogInfo("NvPurge", "[SKIP] Step 7/7: Registry key removal unchecked by user.");
+            _logger.LogInfo("NvPurge", "[SKIP] Registry key removal unchecked by user.");
         }
         else
         {
@@ -683,7 +822,7 @@ public sealed class NvPurgeService
                 if (!NvPurgeSafetyPolicy.IsAllowedRegistryRoot(reg.Hive, reg.SubKeyPath))
                 {
                     rejectedUnsafe++;
-                    _logger.LogError("NvPurge", $"[ERROR] Blocked non-allowlisted registry root '{reg.DisplayPath}'.");
+                    _logger.LogError("NvPurge", $"Blocked non-allowlisted registry root '{reg.DisplayPath}'.");
                     continue;
                 }
 
@@ -709,14 +848,14 @@ public sealed class NvPurgeService
                 catch (Exception ex)
                 {
                     errors++;
-                    _logger.LogError("NvPurge", $"[ERROR] Failed to delete registry key '{reg.DisplayPath}': {ex.Message}");
+                    _logger.LogError("NvPurge", $"Failed to delete registry key '{reg.DisplayPath}': {ex.Message}");
                 }
             }
         }
 
         _logger.LogInfo(
             "NvPurge",
-            $"{modeTag} NvPurge finished. Drivers={driversRemoved}, Services={servicesDeleted}, Tasks={tasksDeleted}, FilesDeleted={filesDeleted}, FilesSkipped={filesSkipped}, RegistryDeleted={registryDeleted}, RejectedUnsafe={rejectedUnsafe}, Errors={errors}.");
+            $"{modeTag} NvPurge finished. Drivers={driversRemoved} (RebootPending={driversPendingReboot}), Services={servicesDeleted}, Tasks={tasksDeleted}, FilesDeleted={filesDeleted}, FilesSkipped={filesSkipped}, RegistryDeleted={registryDeleted}, RejectedUnsafe={rejectedUnsafe}, Errors={errors}.");
 
         return new NvPurgeExecutionResult
         {
@@ -729,6 +868,7 @@ public sealed class NvPurgeService
             ServicesDeleted = servicesDeleted,
             TasksDeleted = tasksDeleted,
             DriverPackagesRemoved = driversRemoved,
+            DriverPackagesPendingReboot = driversPendingReboot,
             DirectoriesProcessed = directoriesProcessed,
             FilesDeleted = filesDeleted,
             FilesSkipped = filesSkipped,
@@ -738,6 +878,87 @@ public sealed class NvPurgeService
             ErrorsCount = errors,
             RebootRecommended = !isDryRun
         };
+    }
+
+    private async Task<IReadOnlyList<PnpDriverPackageInfo>> EnumerateDriverStorePackagesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            CommandExecutionResult cmdResult = await _commandRunner.RunAsync(
+                WindowsSystemPaths.PnpUtil,
+                ["/enum-drivers"],
+                timeout: TimeSpan.FromSeconds(30),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (!cmdResult.IsSuccess || string.IsNullOrWhiteSpace(cmdResult.StandardOutput))
+            {
+                return Array.Empty<PnpDriverPackageInfo>();
+            }
+
+            return WmiPnpDriverEnumerator.ParsePnpUtilEnumDriversOutput(cmdResult.StandardOutput);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("NvPurge", $"pnputil /enum-drivers scan skipped: {ex.Message}");
+            return Array.Empty<PnpDriverPackageInfo>();
+        }
+    }
+
+    private static string ResolveSystemDriveLetter(string? systemDriveRoot)
+    {
+        if (!string.IsNullOrWhiteSpace(systemDriveRoot))
+        {
+            string trimmed = systemDriveRoot.Trim();
+            if (trimmed.Length >= 2 && char.IsLetter(trimmed[0]) && trimmed[1] == ':')
+            {
+                return $"{char.ToUpperInvariant(trimmed[0])}:";
+            }
+        }
+
+        return "C:";
+    }
+
+    private static BitLockerProtectionState ProbeBitLockerViaWmiSafe(string driveLetter)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return BitLockerProtectionState.Unknown;
+        }
+
+        try
+        {
+            var scope = new ManagementScope(@"\\.\root\CIMV2\Security\MicrosoftVolumeEncryption");
+            scope.Connect();
+            var query = new ObjectQuery($"SELECT ProtectionStatus FROM Win32_EncryptableVolume WHERE DriveLetter = '{driveLetter}'");
+            using var searcher = new ManagementObjectSearcher(scope, query);
+            foreach (ManagementBaseObject obj in searcher.Get())
+            {
+                using (obj)
+                {
+                    object? statusObj = obj["ProtectionStatus"];
+                    if (statusObj is not null)
+                    {
+                        uint status = Convert.ToUInt32(statusObj, CultureInfo.InvariantCulture);
+                        return status switch
+                        {
+                            1 => BitLockerProtectionState.On,
+                            0 => BitLockerProtectionState.Off,
+                            _ => BitLockerProtectionState.Unknown
+                        };
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Expected on unprivileged sessions or editions without the BitLocker WMI provider.
+        }
+
+        return BitLockerProtectionState.Unknown;
     }
 
     private int? ReadRegistryDword(RegistryHiveKind hive, string subKeyPath, string valueName)
@@ -787,4 +1008,7 @@ public sealed class NvPurgeService
         bool IsPausedByNvForge,
         DateTime PausedAtUtc,
         DateTime? RestoredAtUtc);
+
+    [GeneratedRegex(@"(\d+(?:[.,]\d+)?)\s*%", RegexOptions.CultureInvariant)]
+    private static partial Regex EncryptedPercentRegex();
 }

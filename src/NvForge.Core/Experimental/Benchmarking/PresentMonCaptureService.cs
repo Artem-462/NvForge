@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security;
 using System.Text.RegularExpressions;
 using NvForge.Core.Abstractions;
 using NvForge.Core.Infrastructure;
@@ -8,12 +10,19 @@ using NvForge.Core.Logging;
 namespace NvForge.Core.Experimental.Benchmarking;
 
 /// <summary>
-/// Validates user-supplied Intel PresentMon CLI binaries and executes safe Dry-Run-aware ETW frame-time captures.
+/// Validates user-supplied Intel PresentMon CLI binaries and executes Dry-Run-aware ETW frame-time captures.
 /// </summary>
 public sealed partial class PresentMonCaptureService
 {
     public const string OfficialReleasesUrl = "https://github.com/GameTechDev/PresentMon/releases";
+    public const string DefaultEtwSessionName = "NvForgePresentMon";
+
     private const string LogCategory = "PresentMonCapture";
+    private const uint EventTraceControlStop = 1;
+    private const uint ErrorSuccess = 0;
+    private const uint ErrorWmiInstanceNotFound = 4201;
+
+    private static readonly TimeSpan DefaultGracefulStopTimeout = TimeSpan.FromSeconds(2.5);
 
     private static readonly char[] ForbiddenShellChars =
     [
@@ -26,6 +35,8 @@ public sealed partial class PresentMonCaptureService
     private readonly IEnvironmentPathProvider _env;
     private readonly IDiagnosticLogger _logger;
     private readonly IAuthenticodeVerifier _authenticodeVerifier;
+    private readonly Action<string> _stopEtwSession;
+    private readonly TimeSpan _gracefulStopTimeout;
 
     public PresentMonCaptureService(
         ISystemCommandRunner commandRunner,
@@ -33,7 +44,9 @@ public sealed partial class PresentMonCaptureService
         IPrivilegeChecker privilegeChecker,
         IEnvironmentPathProvider env,
         IDiagnosticLogger logger,
-        IAuthenticodeVerifier? authenticodeVerifier = null)
+        IAuthenticodeVerifier? authenticodeVerifier = null,
+        Action<string>? stopEtwSession = null,
+        TimeSpan? gracefulStopTimeout = null)
     {
         _commandRunner = commandRunner ?? throw new ArgumentNullException(nameof(commandRunner));
         _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
@@ -41,6 +54,10 @@ public sealed partial class PresentMonCaptureService
         _env = env ?? throw new ArgumentNullException(nameof(env));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _authenticodeVerifier = authenticodeVerifier ?? new WindowsAuthenticodeVerifier();
+        _stopEtwSession = stopEtwSession ?? StopNativeEtwSession;
+        _gracefulStopTimeout = gracefulStopTimeout is { TotalMilliseconds: > 0 }
+            ? gracefulStopTimeout.Value
+            : DefaultGracefulStopTimeout;
     }
 
     public string BenchmarksDirectory => Path.Combine(_env.LocalAppData, "NvForge", "Benchmarks");
@@ -108,9 +125,19 @@ public sealed partial class PresentMonCaptureService
         if (!string.IsNullOrWhiteSpace(savedPath))
         {
             (bool isValid, _) = ValidateExecutablePath(savedPath);
-            if (isValid && _fileSystem.FileExists(savedPath.Trim()))
+            if (isValid)
             {
-                return savedPath.Trim();
+                try
+                {
+                    if (_fileSystem.FileExists(savedPath.Trim()))
+                    {
+                        return savedPath.Trim();
+                    }
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or SecurityException)
+                {
+                    _logger.LogWarning(LogCategory, $"Saved PresentMon path '{savedPath}' is unreadable: {ex.Message}");
+                }
             }
         }
 
@@ -137,18 +164,40 @@ public sealed partial class PresentMonCaptureService
 
         foreach (string dir in searchDirs)
         {
-            if (!_fileSystem.DirectoryExists(dir))
+            IReadOnlyList<string> matches;
+            try
             {
+                if (!_fileSystem.DirectoryExists(dir))
+                {
+                    continue;
+                }
+
+                matches = _fileSystem.EnumerateFiles(dir, "PresentMon*.exe", recursive: false);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or SecurityException or ArgumentException)
+            {
+                _logger.LogWarning(LogCategory, $"Skipping unreadable directory '{dir}' while searching for PresentMon: {ex.Message}");
                 continue;
             }
 
-            IReadOnlyList<string> matches = _fileSystem.EnumerateFiles(dir, "PresentMon*.exe", recursive: false);
             foreach (string match in matches.OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
             {
                 (bool isValid, _) = ValidateExecutablePath(match);
-                if (isValid && _fileSystem.FileExists(match))
+                if (!isValid)
                 {
-                    return match;
+                    continue;
+                }
+
+                try
+                {
+                    if (_fileSystem.FileExists(match))
+                    {
+                        return match;
+                    }
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or SecurityException)
+                {
+                    _logger.LogWarning(LogCategory, $"Skipping unreadable PresentMon candidate '{match}': {ex.Message}");
                 }
             }
         }
@@ -163,6 +212,8 @@ public sealed partial class PresentMonCaptureService
     {
         var args = new List<string>
         {
+            "--session_name",
+            DefaultEtwSessionName,
             "--output_file",
             outputCsvPath,
             "--timed",
@@ -311,15 +362,42 @@ public sealed partial class PresentMonCaptureService
         try
         {
             TimeSpan timeout = TimeSpan.FromSeconds(request.DurationSeconds + 20);
-            CommandExecutionResult cmdResult = await _commandRunner.RunAsync(
+            using var processKillCts = new CancellationTokenSource();
+
+            Task<CommandExecutionResult> runTask = _commandRunner.RunAsync(
                 exePath,
                 args,
                 workingDirectory: Path.GetDirectoryName(exePath),
                 timeout: timeout,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                cancellationToken: processKillCts.Token);
+
+            if (cancellationToken.CanBeCanceled)
+            {
+                var cancelTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using CancellationTokenRegistration reg = cancellationToken.Register(() => cancelTcs.TrySetResult());
+
+                Task completed = await Task.WhenAny(runTask, cancelTcs.Task).ConfigureAwait(false);
+                if (completed != runTask)
+                {
+                    await StopCaptureGracefullyBeforeKillAsync(runTask, processKillCts).ConfigureAwait(false);
+                    _logger.LogInfo(LogCategory, "Live PresentMon capture cancelled by user.");
+                    return new PresentMonCaptureResult
+                    {
+                        Succeeded = false,
+                        WasCancelled = true,
+                        OutputCsvPath = outputCsvPath,
+                        CommandPreview = commandPreview,
+                        ErrorMessage = "Capture cancelled.",
+                        ErrorLocalizationKey = "Bench_StatusCaptureCancelled"
+                    };
+                }
+            }
+
+            CommandExecutionResult cmdResult = await runTask.ConfigureAwait(false);
 
             if (cmdResult.TimedOut)
             {
+                TryStopEtwSessionSafe(DefaultEtwSessionName);
                 _logger.LogWarning(LogCategory, "PresentMon capture timed out waiting for process exit.");
                 return new PresentMonCaptureResult
                 {
@@ -335,7 +413,7 @@ public sealed partial class PresentMonCaptureService
                 string detail = string.IsNullOrWhiteSpace(cmdResult.StandardError)
                     ? $"PresentMon exited with code {cmdResult.ExitCode}."
                     : cmdResult.StandardError.Trim();
-                _logger.LogError(LogCategory, $"[ERROR] PresentMon capture failed: {detail}");
+                _logger.LogError(LogCategory, $"PresentMon capture failed: {detail}");
                 return new PresentMonCaptureResult
                 {
                     Succeeded = false,
@@ -367,6 +445,7 @@ public sealed partial class PresentMonCaptureService
         }
         catch (OperationCanceledException)
         {
+            TryStopEtwSessionSafe(DefaultEtwSessionName);
             _logger.LogInfo(LogCategory, "Live PresentMon capture cancelled by user.");
             return new PresentMonCaptureResult
             {
@@ -380,10 +459,128 @@ public sealed partial class PresentMonCaptureService
         }
     }
 
+    private async Task StopCaptureGracefullyBeforeKillAsync(
+        Task<CommandExecutionResult> runTask,
+        CancellationTokenSource processKillCts)
+    {
+        // Signal the named kernel ETW session to stop first so PresentMon flushes and exits cleanly without orphaning ETW.
+        TryStopEtwSessionSafe(DefaultEtwSessionName);
+
+        Task finished = await Task.WhenAny(runTask, Task.Delay(_gracefulStopTimeout)).ConfigureAwait(false);
+        if (finished != runTask)
+        {
+            _logger.LogWarning(LogCategory, "PresentMon did not exit within graceful stop window; terminating process.");
+            processKillCts.Cancel();
+        }
+
+        try
+        {
+            await runTask.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when hard termination fallback cancelled the command runner.
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(LogCategory, $"PresentMon process teardown notice: {ex.Message}");
+        }
+
+        if (finished != runTask)
+        {
+            TryStopEtwSessionSafe(DefaultEtwSessionName);
+        }
+    }
+
+    private void TryStopEtwSessionSafe(string sessionName)
+    {
+        try
+        {
+            _stopEtwSession(sessionName);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(LogCategory, $"Unable to stop PresentMon ETW session '{sessionName}': {ex.Message}");
+        }
+    }
+
+    private void StopNativeEtwSession(string sessionName)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(sessionName))
+        {
+            return;
+        }
+
+        int structSize = Marshal.SizeOf<EventTraceProperties>();
+        int bufferSize = structSize + 2048;
+        IntPtr buffer = Marshal.AllocHGlobal(bufferSize);
+        try
+        {
+            byte[] zeros = new byte[bufferSize];
+            Marshal.Copy(zeros, 0, buffer, bufferSize);
+
+            var props = new EventTraceProperties
+            {
+                BufferSize = (uint)bufferSize,
+                LoggerNameOffset = (uint)structSize
+            };
+            Marshal.StructureToPtr(props, buffer, fDeleteOld: false);
+
+            uint status = ControlTraceW(0, sessionName, buffer, EventTraceControlStop);
+            if (status != ErrorSuccess && status != ErrorWmiInstanceNotFound)
+            {
+                _logger.LogWarning(LogCategory, $"ControlTraceW stop for '{sessionName}' returned Win32 code {status}.");
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
     private static string FormatCommandPreview(string exePath, IReadOnlyList<string> args)
     {
         IEnumerable<string> formattedArgs = args.Select(a => a.Contains(' ', StringComparison.Ordinal) ? $"\"{a}\"" : a);
         return $"\"{exePath}\" {string.Join(' ', formattedArgs)}";
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint ControlTraceW(
+        ulong traceHandle,
+        string instanceName,
+        IntPtr properties,
+        uint controlCode);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct EventTraceProperties
+    {
+        // WNODE_HEADER (48 bytes)
+        public uint BufferSize;
+        public uint ProviderId;
+        public ulong HistoricalContext;
+        public long TimeStamp;
+        public Guid Guid;
+        public uint ClientContext;
+        public uint Flags;
+
+        // EVENT_TRACE_PROPERTIES body
+        public uint EventBufferSize;
+        public uint MinimumBuffers;
+        public uint MaximumBuffers;
+        public uint MaximumFileSize;
+        public uint LogFileMode;
+        public uint FlushTimer;
+        public uint EnableFlags;
+        public int AgeLimit;
+        public uint NumberOfBuffers;
+        public uint FreeBuffers;
+        public uint EventsLost;
+        public uint BuffersWritten;
+        public uint LogBuffersLost;
+        public uint RealTimeBuffersLost;
+        public IntPtr LoggerThreadId;
+        public uint LogFileNameOffset;
+        public uint LoggerNameOffset;
     }
 
     [GeneratedRegex(@"^PresentMon[A-Za-z0-9._-]*\.exe$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

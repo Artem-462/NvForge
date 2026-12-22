@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net.Http;
+using System.Windows;
 using NvForge.Core.Abstractions;
 using NvForge.Core.DriverCatalog;
 using NvForge.Core.Infrastructure;
@@ -6,6 +8,8 @@ using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Core.Services;
+using NvForge.Tests.TestDoubles;
+using NvForge.UI.Converters;
 using NvForge.UI.ViewModels;
 using Xunit;
 
@@ -108,33 +112,118 @@ public sealed class DriverStudioViewModelTests : IDisposable
         Assert.Contains("Завантаження на диск не виконувалось", vm.DownloadStatusMessage, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task EnableSafeModeBoot_DisplaysBitLockerAndPinWarningBeforeRunningBcdEdit()
+    {
+        var localization = CreateRepoLocalizationService();
+        localization.SetLanguage("en");
+        var runner = new FakeCommandRunner(resultFactory: (exe, args) =>
+        {
+            if (string.Equals(exe, WindowsSystemPaths.ManageBde, StringComparison.OrdinalIgnoreCase))
+            {
+                return new CommandExecutionResult(0, "Protection Status: Protection On", string.Empty);
+            }
+
+            return new CommandExecutionResult(0, string.Empty, string.Empty);
+        });
+
+        using DriverStudioViewModel vm = CreateViewModel(
+            new FakeDriverCatalogService([], new Dictionary<int, IReadOnlyList<NvidiaCatalogEntry>>(), null),
+            new FakeDriverDownloadService(),
+            localization,
+            commandRunner: runner);
+
+        await vm.EnableSafeModeBootCommand.ExecuteAsync(null);
+
+        Assert.True(vm.IsSafeBootWarningVisible);
+        Assert.True(vm.IsSafeBootBitLockerDetected);
+        Assert.Contains("48-digit BitLocker recovery key", vm.SafeBootWarningMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Windows Hello PIN", vm.SafeBootWarningMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(runner.Invocations, inv => string.Equals(inv.FileName, WindowsSystemPaths.BcdEdit, StringComparison.OrdinalIgnoreCase));
+
+        vm.CancelSafeModeBootPromptCommand.Execute(null);
+        Assert.False(vm.IsSafeBootWarningVisible);
+    }
+
+    [Fact]
+    public void InspectInstallerCommand_IsDisabledWhileStripperIsBusy()
+    {
+        var localization = CreateRepoLocalizationService();
+        using DriverStudioViewModel vm = CreateViewModel(
+            new FakeDriverCatalogService([], new Dictionary<int, IReadOnlyList<NvidiaCatalogEntry>>(), null),
+            new FakeDriverDownloadService(),
+            localization);
+
+        Assert.False(vm.InspectInstallerCommand.CanExecute(null));
+
+        vm.SelectedInstallerPath = @"C:\Temp\572.42-desktop.exe";
+        Assert.True(vm.InspectInstallerCommand.CanExecute(null));
+
+        vm.IsStripperBusy = true;
+        Assert.False(vm.CanInspectInstaller);
+        Assert.False(vm.InspectInstallerCommand.CanExecute(null));
+
+        vm.IsStripperBusy = false;
+        Assert.True(vm.InspectInstallerCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CacheCleanerStatusBanner_SetsErrorFlagWhenScanFails()
+    {
+        var localization = CreateRepoLocalizationService();
+        using DriverStudioViewModel vm = CreateViewModel(
+            new FakeDriverCatalogService([], new Dictionary<int, IReadOnlyList<NvidiaCatalogEntry>>(), null),
+            new FakeDriverDownloadService(),
+            localization,
+            fileSystem: new ThrowingScanFileSystemOperator());
+
+        await vm.ScanCachesCommand.ExecuteAsync(null);
+
+        Assert.True(vm.HasCacheStatusMessage);
+        Assert.True(vm.IsCacheStatusError);
+    }
+
+    [Fact]
+    public void BoolToVisibilityConverter_ConvertBack_RespectsInvertParameter()
+    {
+        var converter = new BoolToVisibilityConverter();
+
+        Assert.Equal(true, converter.ConvertBack(Visibility.Visible, typeof(bool), null, CultureInfo.InvariantCulture));
+        Assert.Equal(false, converter.ConvertBack(Visibility.Collapsed, typeof(bool), null, CultureInfo.InvariantCulture));
+        Assert.Equal(false, converter.ConvertBack(Visibility.Visible, typeof(bool), "Invert", CultureInfo.InvariantCulture));
+        Assert.Equal(true, converter.ConvertBack(Visibility.Collapsed, typeof(bool), "Invert", CultureInfo.InvariantCulture));
+    }
+
     private DriverStudioViewModel CreateViewModel(
         INvidiaDriverCatalogService catalogService,
         INvidiaDriverDownloadService downloadService,
-        ILocalizationService localization)
+        ILocalizationService localization,
+        ISystemCommandRunner? commandRunner = null,
+        IFileSystemOperator? fileSystem = null)
     {
         var env = new SandboxEnvironmentPathProvider(_tempRoot);
-        var fileSystem = new WindowsFileSystemOperator();
+        IFileSystemOperator effectiveFileSystem = fileSystem ?? new WindowsFileSystemOperator();
         var logger = new DiagnosticLogger();
         var privilege = new FakePrivilegeChecker(isAdmin: false);
         var bootMode = new FakeBootModeProvider(WindowsBootMode.Normal);
-        var commandRunner = new FakeCommandRunner();
+        ISystemCommandRunner effectiveRunner = commandRunner ?? new FakeCommandRunner();
 
         var purgeService = new NvPurgeService(
             new FakePnpDriverEnumerator([]),
             new FakeServiceOperator(),
             new FakeScheduledTaskOperator([]),
             new FakeRegistryOperator(),
-            fileSystem,
-            commandRunner,
+            effectiveFileSystem,
+            effectiveRunner,
             bootMode,
             new FakeRestorePointProvider(),
             privilege,
             env,
-            logger);
+            logger,
+            bitLockerFallbackProbe: _ => BitLockerProtectionState.Unknown);
 
-        var stripperService = new DriverStripperService(commandRunner, fileSystem, env, logger);
-        var cacheService = new CacheCleanerService(fileSystem, privilege, env, logger);
+        var stripperService = new DriverStripperService(effectiveRunner, effectiveFileSystem, env, logger);
+        var cacheService = new CacheCleanerService(effectiveFileSystem, privilege, env, logger);
         var shellLauncher = new FakeShellLauncher();
 
         return new DriverStudioViewModel(
@@ -211,5 +300,23 @@ public sealed class DriverStudioViewModelTests : IDisposable
         public bool LaunchProcess(string fileName, IReadOnlyList<string> arguments, string? workingDirectory = null, bool runAsAdmin = false) => true;
         public bool OpenFolder(string folderPath) => true;
         public bool OpenUrl(string url) => true;
+    }
+
+    private sealed class ThrowingScanFileSystemOperator : IFileSystemOperator
+    {
+        public bool DirectoryExists(string path) => false;
+        public bool FileExists(string path) => false;
+        public bool IsReparsePoint(string path) => false;
+        public long? TryGetFileLength(string path) => null;
+        public DirectoryScanStats ScanDirectory(string path) => throw new IOException("Simulated cache directory read failure.");
+        public IReadOnlyList<string> EnumerateFiles(string path, string searchPattern = "*", bool recursive = false) => [];
+        public IReadOnlyList<string> EnumerateDirectories(string path) => [];
+        public void CreateDirectory(string path) { }
+        public string ReadAllText(string path) => string.Empty;
+        public void WriteAllText(string path, string contents) { }
+        public void CopyFile(string sourcePath, string destinationPath, bool overwrite = true) { }
+        public bool TryDeleteFile(string path, out string? errorReason, out bool isLocked) { errorReason = null; isLocked = false; return false; }
+        public DirectoryCleanupResult CleanDirectoryContents(string path, bool removeRootDirectory, CancellationToken cancellationToken = default) =>
+            new(0, 0, 0, 0, [], []);
     }
 }

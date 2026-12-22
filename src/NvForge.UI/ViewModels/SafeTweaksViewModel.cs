@@ -41,7 +41,7 @@ public sealed record MsiGpuDisplayItem(
     string CurrentStatusText);
 
 /// <summary>
-/// Presentation model for Safe Tweaks, NVAPI DRS settings, presets, and JSON rollback/profiles.
+/// ViewModel for Safe Tweaks, global NVAPI DRS settings, presets, and JSON rollback/profiles.
 /// </summary>
 public sealed partial class SafeTweaksViewModel : ObservableObject
 {
@@ -50,6 +50,7 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
     private readonly IDiagnosticLogger _logger;
 
     private SafeTweaksSystemState? _lastState;
+    private GpuArchitecture _primaryGpuArchitecture = GpuArchitecture.Unknown;
     private bool _hasInitializedReadOnly;
     private string? _statusKey;
     private object[] _statusArgs = [];
@@ -299,6 +300,9 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
 
     public void UpdateGpuContext(GpuInfo? primaryGpu)
     {
+        _primaryGpuArchitecture = primaryGpu is { IsDetected: true, IsNvidia: true }
+            ? primaryGpu.Architecture
+            : GpuArchitecture.Unknown;
         GameProfiles.UpdateGpuContext(primaryGpu);
     }
 
@@ -462,7 +466,9 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
     [RelayCommand]
     private void LoadDefaultsPreset()
     {
-        ApplyDesiredConfigToUi(SafeTweaksPresets.WindowsAndNvidiaDefaults());
+        ApplyDesiredConfigToUi(SafeTweaksPresets.WindowsAndNvidiaDefaultsForState(
+            _lastState?.MsiMode,
+            _primaryGpuArchitecture));
         SetStatus("Tweaks_PresetLoaded", isError: false, _localization.GetString("Tweaks_Preset_Defaults"));
     }
 

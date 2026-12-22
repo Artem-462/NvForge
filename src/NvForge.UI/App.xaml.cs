@@ -62,7 +62,7 @@ public partial class App : Application
         var bootModeProvider = new WindowsBootModeProvider();
         var commandRunner = new WindowsSystemCommandRunner();
         var shellLauncher = new WindowsShellLauncher(_logger);
-        var pnpEnumerator = new WmiPnpDriverEnumerator();
+        var pnpEnumerator = new WmiPnpDriverEnumerator(_logger);
         var pciEnumerator = new WmiPciDeviceEnumerator();
         var serviceOperator = new WindowsServiceOperator(commandRunner);
         var taskOperator = new WindowsScheduledTaskOperator(commandRunner, envProvider);

@@ -2,6 +2,8 @@ using NvForge.Core.Abstractions;
 using NvForge.Core.Experimental.Tuning;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
+using NvForge.Tests.TestDoubles;
+using NvForge.UI.ViewModels;
 using Xunit;
 
 namespace NvForge.Tests;
@@ -329,9 +331,25 @@ public sealed class GpuTuningTests
         Assert.Equal(0, nvml.DisposeCallCount);
     }
 
-    private sealed class FakePrivilegeChecker(bool isAdmin) : IPrivilegeChecker
+    [Fact]
+    public void FanCurvePointViewModel_ChangingIsSafetyFloorRaised_NotifiesTooltipText()
     {
-        public bool IsAdministrator() => isAdmin;
+        var point = new FanCurvePointViewModel
+        {
+            TemperatureC = 75,
+            FanSpeedPercent = 30,
+            EffectiveFanSpeedPercent = 65,
+            IsSafetyFloorRaised = false
+        };
+
+        var notified = new List<string?>();
+        point.PropertyChanged += (_, args) => notified.Add(args.PropertyName);
+
+        point.IsSafetyFloorRaised = true;
+
+        Assert.Contains(nameof(FanCurvePointViewModel.IsSafetyFloorRaised), notified);
+        Assert.Contains(nameof(FanCurvePointViewModel.TooltipText), notified);
+        Assert.Contains("floor: 65%", point.TooltipText, StringComparison.Ordinal);
     }
 
     private sealed class MockTuningNvmlClient(

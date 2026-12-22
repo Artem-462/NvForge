@@ -463,63 +463,63 @@ public static partial class NvidiaCatalogMatcher
         return set;
     }
 
-    [GeneratedRegex(@"\b(Laptop\s+GPU|Laptop|Notebooks?|Mobile|Max-?Q)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(Laptop\s+GPU|Laptop|Notebooks?|Mobile|Max-?Q)\b", RegexOptions.IgnoreCase)]
     private static partial Regex NotebookGpuIndicatorRegex();
 
-    [GeneratedRegex(@"\b(Notebooks?|Laptop|Mobile)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(Notebooks?|Laptop|Mobile)\b", RegexOptions.IgnoreCase)]
     private static partial Regex NotebookSeriesIndicatorRegex();
 
-    [GeneratedRegex(@"\b(?:GTX|GT|GTS|RTX)\s*\d{3,4}M\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(?:GTX|GT|GTS|RTX)\s*\d{3,4}M\b", RegexOptions.IgnoreCase)]
     private static partial Regex MobileSuffixModelRegex();
 
-    [GeneratedRegex(@"\b\d{3}M\s+Series\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b\d{3}M\s+Series\b", RegexOptions.IgnoreCase)]
     private static partial Regex MobileSeriesNumberRegex();
 
-    [GeneratedRegex(@"\bMX\s*([1-9])\d{2}\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\bMX\s*([1-9])\d{2}\b", RegexOptions.IgnoreCase)]
     private static partial Regex MxSeriesModelRegex();
 
-    [GeneratedRegex(@"\bRTX\s*(50|40|30|20)\d{2}\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\bRTX\s*(50|40|30|20)\d{2}\b", RegexOptions.IgnoreCase)]
     private static partial Regex RtxGenerationRegex();
 
-    [GeneratedRegex(@"\bGTX\s*16\d{2}\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\bGTX\s*16\d{2}\b", RegexOptions.IgnoreCase)]
     private static partial Regex Gtx16GenerationRegex();
 
-    [GeneratedRegex(@"\b(?:GTX|GT)\s*10\d{2}\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(?:GTX|GT)\s*10\d{2}\b", RegexOptions.IgnoreCase)]
     private static partial Regex Geforce10GenerationRegex();
 
-    [GeneratedRegex(@"\b(?:GTX|GT)\s*9\d{2}M?\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(?:GTX|GT)\s*9\d{2}M?\b", RegexOptions.IgnoreCase)]
     private static partial Regex Geforce900GenerationRegex();
 
-    [GeneratedRegex(@"\b(?:GTX|GT)\s*8\d{2}M?\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(?:GTX|GT)\s*8\d{2}M?\b", RegexOptions.IgnoreCase)]
     private static partial Regex Geforce800GenerationRegex();
 
-    [GeneratedRegex(@"\b(?:GTX|GT)\s*7\d{2}M?\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(?:GTX|GT)\s*7\d{2}M?\b", RegexOptions.IgnoreCase)]
     private static partial Regex Geforce700GenerationRegex();
 
-    [GeneratedRegex(@"\b(?:GTX|GT)\s*6\d{2}M?\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(?:GTX|GT)\s*6\d{2}M?\b", RegexOptions.IgnoreCase)]
     private static partial Regex Geforce600GenerationRegex();
 
-    [GeneratedRegex(@"\bRTX\s+(?:A\d{3,4}|\d{3,4}\s+Ada)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\bRTX\s+(?:A\d{3,4}|\d{3,4}\s+Ada)\b", RegexOptions.IgnoreCase)]
     private static partial Regex WorkstationAdaOrAmpereRegex();
 
-    [GeneratedRegex(@"\b\d+\s*GB\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b\d+\s*GB\b", RegexOptions.IgnoreCase)]
     private static partial Regex VramSuffixRegex();
 
-    [GeneratedRegex(@"\b(?:with\s+)?Max-?Q(?:\s+Design)?\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(?:with\s+)?Max-?Q(?:\s+Design)?\b", RegexOptions.IgnoreCase)]
     private static partial Regex MaxQDesignRegex();
 
-    [GeneratedRegex(@"\b(?:Laptop\s+GPU|Laptop|Notebooks?|Mobile|\(Mobile\)|\(Notebook\))\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(?:Laptop\s+GPU|Laptop|Notebooks?|Mobile|\(Mobile\)|\(Notebook\))\b", RegexOptions.IgnoreCase)]
     private static partial Regex MobileWordsRegex();
 
-    [GeneratedRegex(@"\s+", RegexOptions.Compiled)]
+    [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
 
-    [GeneratedRegex(@"\b(?:RTX|GTX|GT|GTS|MX|TITAN|QUADRO)\s*[A-Z]?\d{3,4}M?\b|\bTITAN\s+(?:XP|V|RTX|X|BLACK|Z)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(?:RTX|GTX|GT|GTS|MX|TITAN|QUADRO)\s*[A-Z]?\d{3,4}M?\b|\bTITAN\s+(?:XP|V|RTX|X|BLACK|Z)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ModelCoreRegex();
 
-    [GeneratedRegex(@"^\d+\.\d+\.\d+\.\d+$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^\d+\.\d+\.\d+\.\d+$")]
     private static partial Regex FourPartWmiVersionRegex();
 
-    [GeneratedRegex(@"^(\d{3})\.(\d{1,3})$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^(\d{3})\.(\d{1,3})$")]
     private static partial Regex ShortDriverVersionRegex();
 }

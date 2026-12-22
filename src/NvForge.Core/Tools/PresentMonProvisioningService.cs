@@ -242,7 +242,7 @@ public sealed partial class PresentMonProvisioningService : IPresentMonProvision
             if (!downloadResponse.IsSuccessStatusCode)
             {
                 string msg = $"HTTP {(int)downloadResponse.StatusCode} ({downloadResponse.ReasonPhrase})";
-                _logger.LogError(LogCategory, $"[ERROR] PresentMon download failed: {msg}");
+                _logger.LogError(LogCategory, $"PresentMon download failed: {msg}");
                 return new ToolProvisioningResult
                 {
                     Succeeded = false,
@@ -298,7 +298,7 @@ public sealed partial class PresentMonProvisioningService : IPresentMonProvision
             {
                 TryDeleteFileQuietly(partPath);
                 const string msg = "Downloaded PresentMon executable was empty or incomplete.";
-                _logger.LogError(LogCategory, $"[ERROR] {msg}");
+                _logger.LogError(LogCategory, msg);
                 return new ToolProvisioningResult
                 {
                     Succeeded = false,
@@ -425,7 +425,7 @@ public sealed partial class PresentMonProvisioningService : IPresentMonProvision
                 TryDeleteFileQuietly(partPath);
             }
 
-            _logger.LogError(LogCategory, $"[ERROR] PresentMon provisioning failed: {ex.Message}");
+            _logger.LogError(LogCategory, $"PresentMon provisioning failed: {ex.Message}");
             return new ToolProvisioningResult
             {
                 Succeeded = false,

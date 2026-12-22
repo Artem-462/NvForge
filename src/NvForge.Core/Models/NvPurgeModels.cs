@@ -96,6 +96,17 @@ public enum PurgeBlockReason
     AdministratorRequired = 2
 }
 
+public enum BitLockerProtectionState
+{
+    Unknown = 0,
+    Off = 1,
+    On = 2
+}
+
+public sealed record BitLockerStatusInfo(
+    BitLockerProtectionState ProtectionState,
+    string SummaryDetail);
+
 public sealed record PurgeStepProgress(
     int StepNumber,
     int TotalSteps,
@@ -114,6 +125,7 @@ public sealed record NvPurgeExecutionResult
     public int ServicesDeleted { get; init; }
     public int TasksDeleted { get; init; }
     public int DriverPackagesRemoved { get; init; }
+    public int DriverPackagesPendingReboot { get; init; }
     public int DirectoriesProcessed { get; init; }
     public int FilesDeleted { get; init; }
     public int FilesSkipped { get; init; }

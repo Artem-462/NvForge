@@ -5,8 +5,20 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tweaks;
 
+public enum BaselineLoadStatus
+{
+    Loaded = 0,
+    Missing = 1,
+    Corrupted = 2
+}
+
+public sealed record BaselineLoadResult(
+    BaselineLoadStatus Status,
+    TweakBaselineSnapshot? Snapshot,
+    string? ErrorMessage = null);
+
 /// <summary>
-/// Preserves initial Safe Tweaks baseline snapshots, timestamped history snapshots, and raw NVIDIA DRS binary backups.
+/// Persists initial Safe Tweaks baseline snapshots, timestamped history snapshots, and NVIDIA DRS binary backups.
 /// </summary>
 public sealed class TweakSnapshotService
 {
@@ -35,22 +47,35 @@ public sealed class TweakSnapshotService
 
     public bool HasBaseline() => _fileSystem.FileExists(BaselineFilePath);
 
-    public TweakBaselineSnapshot? LoadBaseline()
+    public TweakBaselineSnapshot? LoadBaseline() => LoadBaselineDetailed().Snapshot;
+
+    public BaselineLoadResult LoadBaselineDetailed()
     {
         if (!HasBaseline())
         {
-            return null;
+            return new BaselineLoadResult(BaselineLoadStatus.Missing, null);
         }
 
         try
         {
             string json = _fileSystem.ReadAllText(BaselineFilePath);
-            return JsonSerializer.Deserialize<TweakBaselineSnapshot>(json, JsonOptions);
+            TweakBaselineSnapshot? snapshot = JsonSerializer.Deserialize<TweakBaselineSnapshot>(json, JsonOptions);
+            if (snapshot is null ||
+                snapshot.SchemaVersion != 1 ||
+                snapshot.MsiDevices is null ||
+                snapshot.TelemetryTasks is null)
+            {
+                const string reason = "Baseline snapshot schema is invalid or incomplete.";
+                _logger.LogWarning("SafeTweaks.Backup", $"Unable to use baseline snapshot '{BaselineFilePath}': {reason}");
+                return new BaselineLoadResult(BaselineLoadStatus.Corrupted, null, reason);
+            }
+
+            return new BaselineLoadResult(BaselineLoadStatus.Loaded, snapshot);
         }
         catch (Exception ex)
         {
             _logger.LogWarning("SafeTweaks.Backup", $"Unable to parse baseline snapshot '{BaselineFilePath}': {ex.Message}");
-            return null;
+            return new BaselineLoadResult(BaselineLoadStatus.Corrupted, null, ex.Message);
         }
     }
 

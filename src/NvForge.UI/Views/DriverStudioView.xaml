@@ -332,6 +332,49 @@
                                         </StackPanel>
                                     </ui:Button>
                                 </WrapPanel>
+
+                                <!-- BitLocker & Windows Hello PIN Warning Confirmation -->
+                                <Border CornerRadius="6"
+                                        Padding="10,9"
+                                        Margin="0,10,0,0"
+                                        Background="{DynamicResource NvCardInsetBrush}"
+                                        BorderThickness="1"
+                                        Visibility="{Binding IsSafeBootWarningVisible, Converter={StaticResource BoolToVis}}">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="BorderBrush" Value="{DynamicResource NvStatusWarnBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSafeBootBitLockerDetected}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource NvStatusErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                            <ui:SymbolIcon Symbol="Warning24" FontSize="15" Foreground="{DynamicResource NvStatusWarnBrush}" Margin="0,0,6,0" />
+                                            <TextBlock Text="{loc:Loc NvPurge_SafeBootWarnTitle}" FontSize="12" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding SafeBootWarningMessage}"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource NvTextMutedBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,0,0,8" />
+                                        <WrapPanel>
+                                            <ui:Button Command="{Binding ConfirmEnableSafeModeBootCommand}"
+                                                       Appearance="Secondary"
+                                                       Padding="10,4"
+                                                       Margin="0,0,8,0">
+                                                <TextBlock Text="{loc:Loc NvPurge_SafeBootConfirmButton}" FontSize="11.5" FontWeight="SemiBold" />
+                                            </ui:Button>
+                                            <ui:Button Command="{Binding CancelSafeModeBootPromptCommand}"
+                                                       Appearance="Secondary"
+                                                       Padding="10,4">
+                                                <TextBlock Text="{loc:Loc NvPurge_SafeBootCancelButton}" FontSize="11.5" />
+                                            </ui:Button>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </ui:Card>
 
@@ -866,6 +909,7 @@
                                         </ui:Button>
 
                                         <ui:Button Command="{Binding InspectInstallerCommand}"
+                                                   IsEnabled="{Binding CanInspectInstaller}"
                                                    Appearance="Secondary"
                                                    Margin="0,0,8,4"
                                                    Visibility="{Binding ShowAnalyzeDownloadedInstallerButton, Converter={StaticResource BoolToVis}}">
@@ -940,7 +984,7 @@
                                 </ui:Button>
                                 <ui:Button Grid.Column="3"
                                            Command="{Binding InspectInstallerCommand}"
-                                           IsEnabled="{Binding HasInstallerSelected}"
+                                           IsEnabled="{Binding CanInspectInstaller}"
                                            Appearance="Secondary">
                                     <TextBlock Text="{loc:Loc Stripper_InspectButton}" />
                                 </ui:Button>
@@ -1237,9 +1281,18 @@
                             Padding="12,10"
                             Margin="0,0,0,14"
                             Background="{DynamicResource NvCardInsetBrush}"
-                            BorderBrush="{DynamicResource NvStatusOkBrush}"
                             BorderThickness="1"
                             Visibility="{Binding HasCacheStatusMessage, Converter={StaticResource BoolToVis}}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="BorderBrush" Value="{DynamicResource NvStatusOkBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsCacheStatusError}" Value="True">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource NvStatusErrorBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
                         <TextBlock Text="{Binding CacheStatusMessage}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
                     </Border>
 

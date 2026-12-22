@@ -24,7 +24,7 @@ public sealed class PresentMonCsvParserTests : IDisposable
     }
 
     [Fact]
-    public async Task ParseFileAsync_ParsesV1CsvWithQuotedFieldsAndSkippedMalformedRows()
+    public async Task ParseFileAsync_ParsesV1CsvWithQuotedFieldsIsolatesDominantAppAndSkipsMalformedRows()
     {
         string csvPath = Path.Combine(_tempDir, "presentmon_v1.csv");
         string content = string.Join(Environment.NewLine, [
@@ -47,11 +47,140 @@ public sealed class PresentMonCsvParserTests : IDisposable
         Assert.True(result.Succeeded);
         Assert.Equal("msBetweenPresents", result.FrameTimeColumnName);
         Assert.Equal("Cyberpunk, 2077.exe", result.ApplicationName);
-        Assert.Equal(4, result.ValidFrameCount);
+        Assert.Equal(3, result.ValidFrameCount);
         Assert.Equal(4, result.SkippedRowCount);
-        Assert.Equal([16.50, 15.50, 17.00, 18.00], result.FrameTimesMs);
+        Assert.Equal(1, result.FilteredRowCount);
+        Assert.Equal([16.50, 15.50, 18.00], result.FrameTimesMs);
         Assert.Equal(1.0, result.DurationSeconds, precision: 3);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("Filtered out 1 non-target", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(logger.Entries, e => e.Message.Contains("Skipped 4 malformed", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ParseReader_MixedProcessCsvWithoutFilter_ExcludesDwmAndNvForgeAndIsolatesDominantGame()
+    {
+        const string csv = """
+            Application,CPUStartTime,FrameTime
+            dwm.exe,0.000,16.66
+            dwm.exe,0.016,16.66
+            dwm.exe,0.033,16.66
+            dwm.exe,0.050,16.66
+            dwm.exe,0.066,16.66
+            NvForge.exe,0.010,33.33
+            NvForge.UI.exe,0.020,33.33
+            explorer.exe,0.025,50.00
+            Game.exe,1.000,8.00
+            Game.exe,1.500,8.50
+            Game.exe,2.000,7.50
+            overlay.exe,1.250,40.00
+            """;
+
+        var logger = new DiagnosticLogger();
+        var parser = new PresentMonCsvParser(logger);
+        using var reader = new StringReader(csv);
+        PresentMonParseResult result = parser.ParseReader(reader, "mixed.csv");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("Game.exe", result.ApplicationName);
+        Assert.Equal(3, result.ValidFrameCount);
+        Assert.Equal(9, result.FilteredRowCount);
+        Assert.Equal([8.00, 8.50, 7.50], result.FrameTimesMs);
+        Assert.Equal(1.0, result.DurationSeconds, precision: 3);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("Filtered out 9 non-target", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ParseReader_WithExplicitProcessFilter_KeepsOnlyMatchingExecutableCaseInsensitive()
+    {
+        const string csv = """
+            Application,CPUStartTime,FrameTime
+            GameA.exe,0.000,10.0
+            GameA.exe,0.010,10.0
+            GameA.exe,0.020,10.0
+            GameB.exe,5.000,6.5
+            GameB.exe,5.500,7.0
+            """;
+
+        var parser = new PresentMonCsvParser();
+        using var reader = new StringReader(csv);
+        PresentMonParseResult result = parser.ParseReader(reader, "multi.csv", targetProcessFilter: "gameb.exe");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("GameB.exe", result.ApplicationName);
+        Assert.Equal(2, result.ValidFrameCount);
+        Assert.Equal(3, result.FilteredRowCount);
+        Assert.Equal([6.5, 7.0], result.FrameTimesMs);
+        Assert.Equal(0.5, result.DurationSeconds, precision: 3);
+    }
+
+    [Fact]
+    public void ParseReader_DoesNotUseMsUntilRenderCompleteAsFrameTimeFallback()
+    {
+        const string csv = """
+            Application,ProcessID,MsUntilRenderComplete
+            Cyberpunk2077.exe,1234,11.2
+            Cyberpunk2077.exe,1234,12.4
+            """;
+
+        var parser = new PresentMonCsvParser();
+        using var reader = new StringReader(csv);
+        PresentMonParseResult result = parser.ParseReader(reader, "render_complete_only.csv");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("missing MsBetweenPresents", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ParseReader_SupportsV2CpuStartTimeDurationCalculation()
+    {
+        const string csv = """
+            Application,CPUStartTime,FrameTime
+            DoomEternal.exe,10.000,8.0
+            DoomEternal.exe,25.000,8.5
+            DoomEternal.exe,40.000,7.5
+            """;
+
+        var parser = new PresentMonCsvParser();
+        using var reader = new StringReader(csv);
+        PresentMonParseResult result = parser.ParseReader(reader, "v2_cpustart.csv");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("FrameTime", result.FrameTimeColumnName);
+        Assert.Equal("DoomEternal.exe", result.ApplicationName);
+        Assert.Equal(3, result.ValidFrameCount);
+        Assert.Equal(30.0, result.DurationSeconds, precision: 3);
+    }
+
+    [Fact]
+    public void ParseReader_SupportsV2CpuStartQpcAndDateTimeDurationHeaders()
+    {
+        const string qpcCsv = """
+            Application,CPUStartQPC,FrameTime
+            DoomEternal.exe,100000000,8.0
+            DoomEternal.exe,125000000,8.2
+            DoomEternal.exe,150000000,7.8
+            """;
+
+        var qpcParser = new PresentMonCsvParser(qpcFrequencyHz: 10_000_000.0);
+        using var qpcReader = new StringReader(qpcCsv);
+        PresentMonParseResult qpcResult = qpcParser.ParseReader(qpcReader, "v2_qpc.csv");
+
+        Assert.True(qpcResult.Succeeded);
+        Assert.Equal(5.0, qpcResult.DurationSeconds, precision: 3);
+
+        const string dateTimeCsv = """
+            Application,CPUStartDateTime,FrameTime
+            DoomEternal.exe,2026-12-22 10:00:00.000,8.0
+            DoomEternal.exe,2026-12-22 10:00:12.500,8.1
+            DoomEternal.exe,2026-12-22 10:00:25.000,7.9
+            """;
+
+        var dtParser = new PresentMonCsvParser();
+        using var dtReader = new StringReader(dateTimeCsv);
+        PresentMonParseResult dtResult = dtParser.ParseReader(dtReader, "v2_datetime.csv");
+
+        Assert.True(dtResult.Succeeded);
+        Assert.Equal(25.0, dtResult.DurationSeconds, precision: 3);
     }
 
     [Fact]
@@ -100,6 +229,7 @@ public sealed class PresentMonCsvParserTests : IDisposable
         Assert.Equal(16.0, result.FrameTimesMs[0], precision: 3);
         Assert.Equal(20.0, result.FrameTimesMs[1], precision: 3);
         Assert.Equal(16.0, result.FrameTimesMs[2], precision: 3);
+        Assert.Equal(0.052, result.DurationSeconds, precision: 4);
     }
 
     [Fact]

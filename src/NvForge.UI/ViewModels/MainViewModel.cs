@@ -771,6 +771,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         DriverStudio.DriverLookupStateChanged -= OnDriverLookupStateChanged;
         ExperimentalLab.PropertyChanged -= OnExperimentalLabPropertyChanged;
         DriverStudio.Dispose();
+        SafeTweaks.GameProfiles.Dispose();
         ExperimentalLab.Dispose();
     }
 

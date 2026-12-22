@@ -8,7 +8,7 @@ namespace NvForge.Core.Services;
 /// </summary>
 public static partial class NvidiaDriverVersionFormatter
 {
-    [GeneratedRegex(@"^\d{3}\.\d{2}$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^\d{3}\.\d{2}$")]
     private static partial Regex ShortVersionRegex();
 
     /// <summary>

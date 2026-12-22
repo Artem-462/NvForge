@@ -114,6 +114,6 @@ public static partial class MsiModeSafetyPolicy
 
     [GeneratedRegex(
         @"\APCI\\VEN_10DE&DEV_[0-9A-F]{4}(?:&SUBSYS_[0-9A-F]{8})?(?:&REV_[0-9A-F]{2})?\\[A-Za-z0-9&_-]+\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NvidiaPciInstanceRegex();
 }

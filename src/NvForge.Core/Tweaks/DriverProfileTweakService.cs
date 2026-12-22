@@ -176,7 +176,7 @@ public sealed class DriverProfileTweakService
             return (true, true, string.Empty);
         }
 
-        _logger.LogError("SafeTweaks.NVAPI", $"[ERROR] NVAPI DRS write failed: {opResult.Message}");
+        _logger.LogError("SafeTweaks.NVAPI", $"NVAPI DRS write failed: {opResult.Message}");
         return (true, false, opResult.Message);
     }
 
@@ -224,7 +224,7 @@ public sealed class DriverProfileTweakService
             return (true, true, string.Empty);
         }
 
-        _logger.LogError("SafeTweaks.NVAPI", $"[ERROR] NVAPI DRS restore failed: {opResult.Message}");
+        _logger.LogError("SafeTweaks.NVAPI", $"NVAPI DRS restore failed: {opResult.Message}");
         return (true, false, opResult.Message);
     }
 

@@ -584,7 +584,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
         }
     }
 
-    [GeneratedRegex(@"VEN_([0-9A-Fa-f]{4})&DEV_([0-9A-Fa-f]{4})", RegexOptions.Compiled)]
+    [GeneratedRegex(@"VEN_([0-9A-Fa-f]{4})&DEV_([0-9A-Fa-f]{4})")]
     private static partial Regex PciIdRegex();
 
     private sealed record WmiVideoControllerRecord(

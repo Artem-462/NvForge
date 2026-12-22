@@ -56,9 +56,9 @@ public sealed partial class GameListItemViewModel : ObservableObject
 }
 
 /// <summary>
-/// Presentation model for Per-Game NVAPI DRS Profiles and NVIDIA Profile Inspector .nip import/export.
+/// ViewModel for per-game NVAPI DRS profiles and NVIDIA Profile Inspector .nip import/export.
 /// </summary>
-public sealed partial class GameProfilesViewModel : ObservableObject
+public sealed partial class GameProfilesViewModel : ObservableObject, IDisposable
 {
     private readonly GameDiscoveryService _discoveryService;
     private readonly GameProfileService _profileService;
@@ -68,6 +68,7 @@ public sealed partial class GameProfilesViewModel : ObservableObject
 
     private readonly List<GameListItemViewModel> _allGames = [];
     private GameProfileInspectionState? _currentInspection;
+    private CancellationTokenSource? _selectionInspectCts;
     private IReadOnlyList<NipProfileDocument>? _pendingNipProfiles;
     private string _pendingNipFileName = string.Empty;
     private int _pendingNipProfileCount;
@@ -77,6 +78,7 @@ public sealed partial class GameProfilesViewModel : ObservableObject
     private string? _rawStatusMessage;
     private bool _hasInitializedReadOnly;
     private bool _isSyncingControls;
+    private bool _disposed;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLiveMode))]
@@ -383,6 +385,8 @@ public sealed partial class GameProfilesViewModel : ObservableObject
 
     partial void OnSelectedGameChanged(GameListItemViewModel? value)
     {
+        CancelPendingSelectionInspection();
+
         if (value is null || _isSyncingControls)
         {
             _currentInspection = null;
@@ -390,7 +394,14 @@ public sealed partial class GameProfilesViewModel : ObservableObject
             return;
         }
 
-        _ = InspectSelectedGameAsync(value.Model);
+        if (_disposed)
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _selectionInspectCts = cts;
+        _ = InspectSelectedGameAsync(value, cts);
     }
 
     [RelayCommand]
@@ -413,6 +424,7 @@ public sealed partial class GameProfilesViewModel : ObservableObject
             return;
         }
 
+        CancelPendingSelectionInspection();
         IsBusy = true;
         try
         {
@@ -813,22 +825,79 @@ public sealed partial class GameProfilesViewModel : ObservableObject
         RefreshStatusBanner();
     }
 
-    private async Task InspectSelectedGameAsync(DiscoveredGame game)
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        CancelPendingSelectionInspection();
+    }
+
+    private void CancelPendingSelectionInspection()
+    {
+        CancellationTokenSource? previous = _selectionInspectCts;
+        _selectionInspectCts = null;
+        if (previous is not null)
+        {
+            try
+            {
+                previous.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed by a completing inspection.
+            }
+
+            previous.Dispose();
+        }
+    }
+
+    private async Task InspectSelectedGameAsync(GameListItemViewModel targetItem, CancellationTokenSource cts)
     {
         IsBusy = true;
         try
         {
-            await InspectGameCoreAsync(game);
+            await InspectGameCoreAsync(targetItem.Model, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer game selection.
+        }
+        catch (Exception ex)
+        {
+            if (!cts.IsCancellationRequested && ReferenceEquals(_selectionInspectCts, cts))
+            {
+                _logger.LogWarning("GameProfiles", $"Failed to inspect DRS profile for '{targetItem.Name}': {ex.Message}");
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (ReferenceEquals(_selectionInspectCts, cts))
+            {
+                IsBusy = false;
+            }
         }
     }
 
-    private async Task InspectGameCoreAsync(DiscoveredGame game)
+    private async Task InspectGameCoreAsync(DiscoveredGame game, CancellationToken cancellationToken = default)
     {
-        GameProfileInspectionState state = await Task.Run(() => _profileService.InspectGameProfile(game));
+        GameProfileInspectionState state = await Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return _profileService.InspectGameProfile(game);
+        }, cancellationToken);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_disposed ||
+            SelectedGame is null ||
+            !string.Equals(SelectedGame.ExecutableName, game.ExecutableName, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         _currentInspection = state;
         IsNvApiAvailable = state.IsNvApiAvailable;
 

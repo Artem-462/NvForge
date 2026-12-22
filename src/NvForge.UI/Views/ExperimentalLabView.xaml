@@ -207,7 +207,18 @@
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
                                 <ui:Button Command="{Binding TogglePauseCommand}" Appearance="Secondary" Margin="0,0,8,0">
                                     <StackPanel Orientation="Horizontal">
-                                        <ui:SymbolIcon Symbol="Play24" FontSize="15" Margin="0,0,6,0" />
+                                        <ui:SymbolIcon FontSize="15" Margin="0,0,6,0">
+                                            <ui:SymbolIcon.Style>
+                                                <Style TargetType="ui:SymbolIcon">
+                                                    <Setter Property="Symbol" Value="Pause24" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsPaused}" Value="True">
+                                                            <Setter Property="Symbol" Value="Play24" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ui:SymbolIcon.Style>
+                                        </ui:SymbolIcon>
                                         <TextBlock Text="{Binding PauseResumeButtonText}" FontWeight="SemiBold" />
                                     </StackPanel>
                                 </ui:Button>
@@ -1769,10 +1780,12 @@
                                                       StrokeDashArray="4,3"
                                                       Opacity="0.65" />
 
-                                            <!-- Vertical thermal guardrail markers -->
-                                            <Line X1="{Binding Floor65LineX}" X2="{Binding Floor65LineX}" Y1="0" Y2="210" Stroke="{DynamicResource NvStatusWarnBrush}" StrokeThickness="1" StrokeDashArray="2,4" Opacity="0.35" />
-                                            <Line X1="{Binding Floor75LineX}" X2="{Binding Floor75LineX}" Y1="0" Y2="210" Stroke="{DynamicResource NvStatusWarnBrush}" StrokeThickness="1" StrokeDashArray="2,4" Opacity="0.45" />
-                                            <Line X1="{Binding EmergencyLineX}" X2="{Binding EmergencyLineX}" Y1="0" Y2="210" Stroke="{DynamicResource NvStatusErrorBrush}" StrokeThickness="1.2" StrokeDashArray="3,3" Opacity="0.7" />
+                                            <!-- Vertical temperature reference and thermal guardrail markers -->
+                                            <Line X1="{Binding Axis35LineX}" X2="{Binding Axis35LineX}" Y1="0" Y2="{Binding GraphCanvasHeight}" Stroke="{DynamicResource NvChartGridBrush}" StrokeThickness="1" />
+                                            <Line X1="{Binding Axis50LineX}" X2="{Binding Axis50LineX}" Y1="0" Y2="{Binding GraphCanvasHeight}" Stroke="{DynamicResource NvChartGridBrush}" StrokeThickness="1" />
+                                            <Line X1="{Binding Floor65LineX}" X2="{Binding Floor65LineX}" Y1="0" Y2="{Binding GraphCanvasHeight}" Stroke="{DynamicResource NvStatusWarnBrush}" StrokeThickness="1" StrokeDashArray="2,4" Opacity="0.35" />
+                                            <Line X1="{Binding Floor75LineX}" X2="{Binding Floor75LineX}" Y1="0" Y2="{Binding GraphCanvasHeight}" Stroke="{DynamicResource NvStatusWarnBrush}" StrokeThickness="1" StrokeDashArray="2,4" Opacity="0.45" />
+                                            <Line X1="{Binding EmergencyLineX}" X2="{Binding EmergencyLineX}" Y1="0" Y2="{Binding GraphCanvasHeight}" Stroke="{DynamicResource NvStatusErrorBrush}" StrokeThickness="1.2" StrokeDashArray="3,3" Opacity="0.7" />
 
                                             <!-- Effective curve area + solid line -->
                                             <Polygon Points="{Binding EffectiveCurveAreaPoints}">
@@ -1797,8 +1810,8 @@
                                                       StrokeLineJoin="Round" />
 
                                             <!-- Live Temp / Fan crosshair + dot -->
-                                            <Line X1="{Binding LiveCrosshairX}" X2="{Binding LiveCrosshairX}" Y1="0" Y2="210" Stroke="{DynamicResource NvStatusInfoBrush}" StrokeThickness="1" StrokeDashArray="2,3" Opacity="0.55" Visibility="{Binding HasLiveDot, Converter={StaticResource BoolToVis}}" />
-                                            <Line X1="0" X2="2000" Y1="{Binding LiveCrosshairY}" Y2="{Binding LiveCrosshairY}" Stroke="{DynamicResource NvStatusInfoBrush}" StrokeThickness="1" StrokeDashArray="2,3" Opacity="0.55" Visibility="{Binding HasLiveDot, Converter={StaticResource BoolToVis}}" />
+                                            <Line X1="{Binding LiveCrosshairX}" X2="{Binding LiveCrosshairX}" Y1="0" Y2="{Binding GraphCanvasHeight}" Stroke="{DynamicResource NvStatusInfoBrush}" StrokeThickness="1" StrokeDashArray="2,3" Opacity="0.55" Visibility="{Binding HasLiveDot, Converter={StaticResource BoolToVis}}" />
+                                            <Line X1="0" X2="{Binding GraphCanvasWidth}" Y1="{Binding LiveCrosshairY}" Y2="{Binding LiveCrosshairY}" Stroke="{DynamicResource NvStatusInfoBrush}" StrokeThickness="1" StrokeDashArray="2,3" Opacity="0.55" Visibility="{Binding HasLiveDot, Converter={StaticResource BoolToVis}}" />
                                             <Ellipse Canvas.Left="{Binding LiveDotLeft}"
                                                      Canvas.Top="{Binding LiveDotTop}"
                                                      Width="10"
@@ -1851,23 +1864,15 @@
                                 </Border>
                             </Grid>
 
-                            <!-- X-Axis Legend -->
-                            <Grid Margin="42,0,0,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="20°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" />
-                                <TextBlock Grid.Column="1" Text="35°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" />
-                                <TextBlock Grid.Column="2" Text="50°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" />
-                                <TextBlock Grid.Column="3" Text="65°C (40%+)" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" />
-                                <TextBlock Grid.Column="4" Text="75°C (65%+)" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" />
-                                <TextBlock Grid.Column="5" Text="95°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" HorizontalAlignment="Right" />
-                            </Grid>
+                            <!-- X-Axis Legend (Canvas-aligned to exact proportional temperature coordinates) -->
+                            <Canvas Margin="43,0,1,12" Height="16" ClipToBounds="False">
+                                <TextBlock Canvas.Left="0" Text="20°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                <TextBlock Canvas.Left="{Binding Axis35LabelLeft}" Width="32" TextAlignment="Center" Text="35°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                <TextBlock Canvas.Left="{Binding Axis50LabelLeft}" Width="32" TextAlignment="Center" Text="50°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" />
+                                <TextBlock Canvas.Left="{Binding Floor65LineX}" Margin="2,0,0,0" Text="65°C (40%+)" FontFamily="{StaticResource NvMonoFont}" FontSize="9.5" Foreground="{DynamicResource NvStatusWarnBrush}" />
+                                <TextBlock Canvas.Left="{Binding Floor75LineX}" Margin="2,0,0,0" Text="75°C (65%+)" FontFamily="{StaticResource NvMonoFont}" FontSize="9.5" Foreground="{DynamicResource NvStatusWarnBrush}" />
+                                <TextBlock Canvas.Right="0" Text="95°C" FontFamily="{StaticResource NvMonoFont}" FontSize="10" Foreground="{DynamicResource NvTextMutedBrush}" />
+                            </Canvas>
 
                             <!-- Compact Legend Row -->
                             <WrapPanel Margin="0,0,0,10">

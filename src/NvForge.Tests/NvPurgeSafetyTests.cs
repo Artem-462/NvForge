@@ -3,6 +3,7 @@ using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Core.Services;
+using NvForge.Tests.TestDoubles;
 using Xunit;
 
 namespace NvForge.Tests;
@@ -431,6 +432,170 @@ public sealed class NvPurgeSafetyTests : IDisposable
         Assert.False(service.GetWindowsUpdateDriverPolicyStatus().IsPaused);
     }
 
+    [Fact]
+    public async Task ExecutePurgeAsync_PnpUtilExitCode3010_TreatedAsSuccessWithRebootRequired()
+    {
+        var logger = new DiagnosticLogger();
+        var cmdRunner = new FakeCommandRunner(resultFactory: (exe, args) =>
+        {
+            if (string.Equals(exe, WindowsSystemPaths.PnpUtil, StringComparison.OrdinalIgnoreCase) &&
+                args.Contains("/delete-driver"))
+            {
+                return new CommandExecutionResult(NvPurgeService.PnpUtilRebootRequiredExitCode, "Reboot required", string.Empty);
+            }
+
+            return new CommandExecutionResult(0, string.Empty, string.Empty);
+        });
+
+        var service = CreateService(
+            commandRunner: cmdRunner,
+            bootMode: WindowsBootMode.SafeMode,
+            isAdmin: true,
+            logger: logger);
+
+        NvPurgePlan plan = CreateValidSandboxPlan(new FakeRegistryOperator(), new FakeServiceOperator());
+        var options = new NvPurgeExecutionOptions
+        {
+            IsDryRun = false,
+            CreateRestorePoint = false,
+            ExportRegistrySnapshot = false,
+            PauseWindowsUpdateDrivers = false,
+            RemoveServices = false,
+            RemoveScheduledTasks = false,
+            RemoveDriverPackages = true,
+            RemoveDirectories = false,
+            RemoveRegistryKeys = false
+        };
+
+        NvPurgeExecutionResult result = await service.ExecutePurgeAsync(plan, options);
+
+        Assert.False(result.Blocked);
+        Assert.Equal(0, result.ErrorsCount);
+        Assert.Equal(1, result.DriverPackagesRemoved);
+        Assert.Equal(1, result.DriverPackagesPendingReboot);
+        Assert.True(result.RebootRecommended);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("3010", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ParsePnpUtilEnumDriversOutput_ParsesEnglishAndLocalizedRussianDriverStoreEntries()
+    {
+        const string sampleOutput = """
+            Microsoft PnP Utility
+
+            Published Name:     oem14.inf
+            Original Name:      nv_dispi.inf
+            Provider Name:      NVIDIA
+            Class Name:         Display adapters
+            Class GUID:         {4d36e968-e325-11ce-bfc1-08002be10318}
+            Driver Version:     12/03/2024 32.0.15.6636
+            Signer Name:        Microsoft Windows Hardware Compatibility Publisher
+
+            Опубликованное имя: oem7.inf
+            Исходное имя:       nvhda.inf
+            Имя поставщика:     NVIDIA Corporation
+            Имя класса:         Звуковые, игровые и видеоустройства
+            GUID класса:        {4d36e96c-e325-11ce-bfc1-08002be10318}
+            Версия драйвера:    12/01/2025 1.4.5.7
+            Имя подписывающего: Microsoft Windows Hardware Compatibility Publisher
+
+            Опубликованное имя: oem1.inf
+            Исходное имя:       igdlh64.inf
+            Имя поставщика:     Intel Corporation
+            Имя класса:         Видеоадаптеры
+            GUID класса:        {4d36e968-e325-11ce-bfc1-08002be10318}
+            Версия драйвера:    05/01/2024 31.0.101.5000
+            Имя подписывающего: Microsoft Windows Hardware Compatibility Publisher
+            """;
+
+        IReadOnlyList<PnpDriverPackageInfo> parsed = WmiPnpDriverEnumerator.ParsePnpUtilEnumDriversOutput(sampleOutput);
+
+        Assert.Equal(3, parsed.Count);
+        Assert.Equal("oem14.inf", parsed[0].InfName);
+        Assert.Equal("DISPLAY", parsed[0].DeviceClass);
+        Assert.Equal("NVIDIA", parsed[0].DriverProviderName);
+        Assert.Equal("32.0.15.6636", parsed[0].DriverVersion);
+        Assert.True(NvPurgeSafetyPolicy.IsAllowedDriverPackage(parsed[0]));
+
+        Assert.Equal("oem7.inf", parsed[1].InfName);
+        Assert.Equal("MEDIA", parsed[1].DeviceClass);
+        Assert.Equal("NVIDIA Corporation", parsed[1].DriverProviderName);
+        Assert.Equal("1.4.5.7", parsed[1].DriverVersion);
+        Assert.True(NvPurgeSafetyPolicy.IsAllowedDriverPackage(parsed[1]));
+
+        Assert.Equal("oem1.inf", parsed[2].InfName);
+        Assert.False(NvPurgeSafetyPolicy.IsAllowedDriverPackage(parsed[2]));
+    }
+
+    [Fact]
+    public async Task ScanPurgePlanAsync_SurvivesWmiFailureAndDiscoversOrphanedDriverStorePackagesViaPnpUtil()
+    {
+        const string pnpUtilOut = """
+            Published Name:     oem21.inf
+            Original Name:      nv_dispi.inf
+            Provider Name:      NVIDIA
+            Class Name:         Display adapters
+            Class GUID:         {4d36e968-e325-11ce-bfc1-08002be10318}
+            Driver Version:     12/03/2024 32.0.15.6636
+            Signer Name:        Microsoft Windows Hardware Compatibility Publisher
+
+            Published Name:     oem22.inf
+            Original Name:      rtkvhd.inf
+            Provider Name:      Realtek
+            Class Name:         Sound, video and game controllers
+            Class GUID:         {4d36e96c-e325-11ce-bfc1-08002be10318}
+            Driver Version:     01/01/2024 6.0.9500.1
+            Signer Name:        Microsoft Windows Hardware Compatibility Publisher
+            """;
+
+        var logger = new DiagnosticLogger();
+        var cmdRunner = new FakeCommandRunner(resultFactory: (exe, args) =>
+        {
+            if (string.Equals(exe, WindowsSystemPaths.PnpUtil, StringComparison.OrdinalIgnoreCase) &&
+                args.Contains("/enum-drivers"))
+            {
+                return new CommandExecutionResult(0, pnpUtilOut, string.Empty);
+            }
+
+            return new CommandExecutionResult(0, string.Empty, string.Empty);
+        });
+
+        var service = CreateService(
+            pnpEnumerator: new ThrowingPnpDriverEnumerator(),
+            commandRunner: cmdRunner,
+            bootMode: WindowsBootMode.SafeMode,
+            isAdmin: true,
+            logger: logger);
+
+        NvPurgePlan plan = await service.ScanPurgePlanAsync();
+
+        Assert.Single(plan.DriverPackages);
+        Assert.Equal("oem21.inf", plan.DriverPackages[0].InfName);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("WMI signed driver query failed", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task CheckSystemDriveBitLockerStatusAsync_ParsesManageBdeStatusAndHandlesFailureSafely()
+    {
+        Assert.Equal(BitLockerProtectionState.On, NvPurgeService.ParseManageBdeStatusOutput("Protection Status: Protection On\nPercentage Encrypted: 100.0%"));
+        Assert.Equal(BitLockerProtectionState.Off, NvPurgeService.ParseManageBdeStatusOutput("Protection Status: Protection Off\nPercentage Encrypted: 0.0%"));
+        Assert.Equal(BitLockerProtectionState.On, NvPurgeService.ParseManageBdeStatusOutput("Состояние защиты: Защита включена\nПроцент шифрования: 100,0%"));
+        Assert.Equal(BitLockerProtectionState.Off, NvPurgeService.ParseManageBdeStatusOutput("Стан захисту: Захист вимкнено\nВідсоток шифрування: 0,0%"));
+        Assert.Equal(BitLockerProtectionState.Unknown, NvPurgeService.ParseManageBdeStatusOutput("Access is denied."));
+
+        var onRunner = new FakeCommandRunner(resultFactory: (_, _) =>
+            new CommandExecutionResult(0, "Protection Status: Protection On", string.Empty));
+        var serviceOn = CreateService(commandRunner: onRunner, bitLockerFallback: _ => BitLockerProtectionState.Unknown);
+        BitLockerStatusInfo statusOn = await serviceOn.CheckSystemDriveBitLockerStatusAsync();
+        Assert.Equal(BitLockerProtectionState.On, statusOn.ProtectionState);
+
+        var errRunner = new FakeCommandRunner(resultFactory: (_, _) =>
+            new CommandExecutionResult(5, string.Empty, "Access is denied."));
+        var serviceUnknown = CreateService(commandRunner: errRunner, bitLockerFallback: _ => BitLockerProtectionState.Unknown);
+        BitLockerStatusInfo statusUnknown = await serviceUnknown.CheckSystemDriveBitLockerStatusAsync();
+        Assert.Equal(BitLockerProtectionState.Unknown, statusUnknown.ProtectionState);
+    }
+
     private NvPurgePlan CreateValidSandboxPlan(
         FakeRegistryOperator regOp,
         FakeServiceOperator svcOp,
@@ -465,7 +630,8 @@ public sealed class NvPurgeSafetyTests : IDisposable
         IRestorePointProvider? restorePointProvider = null,
         WindowsBootMode bootMode = WindowsBootMode.Normal,
         bool isAdmin = false,
-        DiagnosticLogger? logger = null)
+        DiagnosticLogger? logger = null,
+        Func<string, BitLockerProtectionState>? bitLockerFallback = null)
     {
         return new NvPurgeService(
             pnpEnumerator ?? new FakePnpDriverEnumerator([]),
@@ -478,8 +644,15 @@ public sealed class NvPurgeSafetyTests : IDisposable
             restorePointProvider ?? new FakeRestorePointProvider(),
             new FakePrivilegeChecker(isAdmin),
             _env,
-            logger ?? new DiagnosticLogger());
+            logger ?? new DiagnosticLogger(),
+            bitLockerFallback ?? (_ => BitLockerProtectionState.Unknown));
     }
+}
+
+internal sealed class ThrowingPnpDriverEnumerator : IPnpDriverEnumerator
+{
+    public Task<IReadOnlyList<PnpDriverPackageInfo>> EnumerateSignedDriversAsync(CancellationToken cancellationToken = default) =>
+        Task.FromException<IReadOnlyList<PnpDriverPackageInfo>>(new InvalidOperationException("Winmgmt service is stopped in Safe Mode."));
 }
 
 internal sealed class SandboxEnvironmentPathProvider : IEnvironmentPathProvider
@@ -506,11 +679,6 @@ internal sealed class SandboxEnvironmentPathProvider : IEnvironmentPathProvider
     public string NvForgeBackupsDirectory { get; }
     public string SystemRoot { get; }
     public string PathEnvironmentVariable { get; set; }
-}
-
-internal sealed class FakePrivilegeChecker(bool isAdmin) : IPrivilegeChecker
-{
-    public bool IsAdministrator() => isAdmin;
 }
 
 internal sealed class FakeBootModeProvider(WindowsBootMode mode) : IBootModeProvider
@@ -668,9 +836,12 @@ internal sealed class FakeRegistryOperator(
 
 internal sealed class FakeCommandRunner(
     Action<string, IReadOnlyList<string>>? onRun = null,
-    Func<string, IReadOnlyList<string>, CommandExecutionResult>? resultFactory = null) : ISystemCommandRunner
+    Func<string, IReadOnlyList<string>, CommandExecutionResult>? resultFactory = null,
+    Action<string, string>? onRunRaw = null,
+    Func<string, string, CommandExecutionResult>? rawResultFactory = null) : ISystemCommandRunner
 {
     public List<(string FileName, IReadOnlyList<string> Args)> Invocations { get; } = [];
+    public List<(string FileName, string RawArgs)> RawInvocations { get; } = [];
 
     public Task<CommandExecutionResult> RunAsync(
         string fileName,
@@ -683,6 +854,21 @@ internal sealed class FakeCommandRunner(
         onRun?.Invoke(fileName, arguments);
         CommandExecutionResult res = resultFactory is not null
             ? resultFactory(fileName, arguments)
+            : new CommandExecutionResult(0, string.Empty, string.Empty);
+        return Task.FromResult(res);
+    }
+
+    public Task<CommandExecutionResult> RunWithRawArgumentsAsync(
+        string fileName,
+        string rawArguments,
+        string? workingDirectory = null,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        RawInvocations.Add((fileName, rawArguments));
+        onRunRaw?.Invoke(fileName, rawArguments);
+        CommandExecutionResult res = rawResultFactory is not null
+            ? rawResultFactory(fileName, rawArguments)
             : new CommandExecutionResult(0, string.Empty, string.Empty);
         return Task.FromResult(res);
     }

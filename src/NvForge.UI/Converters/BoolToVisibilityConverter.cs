@@ -18,6 +18,10 @@ public sealed class BoolToVisibilityConverter : IValueConverter
         return flag ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is Visibility.Visible;
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        bool isVisible = value is Visibility.Visible;
+        bool invert = parameter is string p && string.Equals(p, "Invert", StringComparison.OrdinalIgnoreCase);
+        return invert ? !isVisible : isVisible;
+    }
 }

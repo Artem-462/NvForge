@@ -28,7 +28,7 @@ public sealed record BenchmarkComparisonRow(
     bool IsNegativeDelta);
 
 /// <summary>
-/// Presentation model for the PresentMon A/B Tweak Verifier inside Experimental Lab.
+/// ViewModel for the PresentMon A/B Tweak Verifier tab in Experimental Lab.
 /// </summary>
 public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisposable
 {
@@ -568,7 +568,7 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
         }
     }
 
-    public async Task LoadCsvFileAsync(BenchmarkRunSlot slot, string filePath)
+    public async Task LoadCsvFileAsync(BenchmarkRunSlot slot, string filePath, string? targetProcessFilter = null)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
@@ -576,7 +576,7 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
         }
 
         ClearStatus();
-        PresentMonParseResult parsed = await _csvParser.ParseFileAsync(filePath);
+        PresentMonParseResult parsed = await _csvParser.ParseFileAsync(filePath, targetProcessFilter);
         if (!parsed.Succeeded)
         {
             SetStatus("Bench_StatusCsvLoadFailed", isError: true, parsed.ErrorMessage);
@@ -734,12 +734,12 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
                 return;
             }
 
-            await LoadCsvFileAsync(slot, result.OutputCsvPath);
+            await LoadCsvFileAsync(slot, result.OutputCsvPath, request.ProcessNameFilter);
         }
         catch (Exception ex)
         {
             SetRawStatus(ex.Message, isError: true);
-            _logger.LogError("PresentMonCapture", $"[ERROR] Unexpected capture error: {ex.Message}");
+            _logger.LogError("PresentMonCapture", $"Unexpected capture error: {ex.Message}");
         }
         finally
         {

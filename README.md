@@ -1,8 +1,8 @@
 # NvForge
 
-Open-source Windows desktop utility for NVIDIA GPU diagnostics, official driver lookup/download, driver cleanup and installer stripping, shader cache maintenance, reversible system/driver tweaks, read-only NVML telemetry, and PresentMon A/B tweak verification.
+NvForge is an open-source Windows desktop utility for inspecting, maintaining, and tuning NVIDIA GPUs and drivers.
 
-Runs unprivileged (`asInvoker`) with **Dry-Run Mode** enabled by default on startup. Live mutations enforce strict NVIDIA-only allowlists, save local JSON backups before modifying settings, and log every action in-app.
+The app starts unprivileged (`asInvoker`) with **Dry-Run Mode** enabled by default so every write action can be previewed first. When switched to Live Mode, changes are restricted to NVIDIA-only allowlists, preceded by local JSON or DRS binary backups, and recorded in the in-app activity log.
 
 ## Screenshots
 
@@ -32,37 +32,41 @@ Runs unprivileged (`asInvoker`) with **Dry-Run Mode** enabled by default on star
 
 ## Features
 
-- **Diagnostics**
-  - Detects primary and secondary GPUs via WMI, DXGI (`>4 GB` VRAM accuracy), and read-only registry metadata.
-  - Classifies NVIDIA microarchitecture (`Kepler` through `Blackwell`) and formats WMI driver strings into standard NVIDIA versions (`566.36`, `582.66`).
-  - Checks Windows edition/build, HAGS (`HwSchMode`), and Resizable BAR PCI memory allocations.
-  - Advises an appropriate driver branch (`590+`, `582.xx` security branch, or `470.xx` EOL) and copies a Markdown diagnostic summary for GitHub issues.
-  - Live activity log viewer with plain-text clipboard export.
-  - Manual-only GitHub Releases update checker with strict HTTPS allowlisting (zero background network calls).
+- **Diagnostics (Read-Only)**
+  - Reads primary and secondary adapter details from WMI, DXGI (accurate VRAM above 4 GB), and registry metadata.
+  - Identifies NVIDIA microarchitecture (`Kepler` through `Blackwell`) and converts WMI driver versions into standard NVIDIA numbers (`566.36`, `582.66`).
+  - Reports Windows edition/build, HAGS (`HwSchMode`), and Resizable BAR PCI memory allocations.
+  - Suggests an appropriate driver branch (`590+`, `582.xx` security branch, or `470.xx` archive) and exports a Markdown diagnostic summary.
+  - Includes a live activity log viewer and a manual-only GitHub Releases update check (no background network calls on startup).
 
 - **Driver Studio**
-  - **Official NVIDIA Driver Finder & Downloader:** Manual-only lookup against official NVIDIA catalog endpoints with a strict HTTPS host allowlist, streaming `.part` download with cancellation support, and automatic handoff to Clean Driver Installer.
-  - **NvPurge:** Open-source NVIDIA driver uninstaller using language-independent WMI `Win32_PnPSignedDriver` queries and strict allowlists for packages, services, scheduled tasks, folders, and registry roots. Enforces a Safe Mode guard (with `msconfig` / `bcdedit` helpers), creates a System Restore Point, saves a JSON snapshot, and pauses/restores Windows Update automatic driver installation (`SearchOrderConfig`).
-  - **Clean Driver Installer:** Extracts an official NVIDIA `.exe` installer via `7z.exe` / `7za.exe` (with optional SHA-256 verified portable 7-Zip download preview/provisioning), keeps `Display.Driver` + `NVI2` and chosen optional components, strips telemetry/bloat, and sanitizes `setup.cfg`.
+  - **Official NVIDIA Driver Finder & Downloader:** Manual lookup against official NVIDIA catalog endpoints using an HTTPS host allowlist, streaming `.part` downloads with cancellation, Authenticode signature verification, and handoff into the Clean Driver Installer.
+  - **NvPurge:** NVIDIA-only driver uninstaller combining WMI `Win32_PnPSignedDriver` and `pnputil /enum-drivers` (to catch orphaned `oem*.inf` DriverStore packages and work in Safe Mode if WMI is stopped). Uses allowlists for packages, services, scheduled tasks, folders, and registry roots; checks Safe Mode and BitLocker status before changing BCD; creates a System Restore Point and JSON snapshot; and pauses/restores Windows Update automatic driver installation (`SearchOrderConfig`).
+  - **Clean Driver Installer:** Extracts an official NVIDIA `.exe` via `7z.exe` / `7za.exe` (with optional SHA-256 verified portable 7-Zip download), retains `Display.Driver`, `NVI2`, and chosen optional modules, removes telemetry/extra packages, and sanitizes `setup.cfg`.
   - **Shader & Cache Cleaner:** Scans and cleans `%LOCALAPPDATA%\NVIDIA\DXCache`, `GLCache`, `NV_Cache`, optional `D3DSCache`, and `C:\NVIDIA` while skipping locked files.
 
-- **Safe Tweaks & Native NVAPI DRS**
-  - **Windows & Interrupts:** NVIDIA-only PCIe MSI Mode (`PCI\VEN_10DE` display allowlist), DWM Multi-Plane Overlay (`OverlayTestMode`), HAGS (`HwSchMode`), and NVIDIA telemetry opt-out (`OptInOrOutPreference`, `NvTmRep*`/`NvTmMon*` tasks, `NvTelemetryContainer`).
-  - **NVAPI Global Driver Profile (`nvapi64.dll`):** Native `nvapi_QueryInterface` wrapper for Low Latency Mode (`Off`/`On`/`Ultra`), Frame Rate Limiter V3 (`Off` or `30-500` FPS), Power Management Mode, and Shader Cache Size.
-  - **Per-Game NVAPI Profiles & `.nip` Import/Export:** Discovers installed games, edits per-executable NVAPI DRS settings, and imports/exports validated NVIDIA Profile Inspector `.nip` XML files.
-  - **Backup & Profiles:** Creates an immutable `tweaks_baseline.json` on first live apply, backs up `nvdrsdb0.bin` / `nvdrsdb1.bin`, supports one-click baseline rollback, includes 3 presets, and imports/exports validated `.json` tweak profiles.
+- **Safe Tweaks & NVAPI DRS**
+  - **Windows & Interrupt Settings:** NVIDIA-only PCIe MSI Mode (`PCI\VEN_10DE` display allowlist), DWM Multi-Plane Overlay (`OverlayTestMode`), HAGS (`HwSchMode`), and NVIDIA telemetry opt-out (`OptInOrOutPreference`, `NvTmRep*`/`NvTmMon*` tasks, `NvTelemetryContainer`).
+  - **Global NVAPI Profile (`nvapi64.dll`):** Native `nvapi_QueryInterface` wrapper for Low Latency Mode (`Off`/`On`/`Ultra`), Frame Rate Limiter V3 (`Off` or `30-500` FPS), Power Management Mode, and Shader Cache Size.
+  - **Per-Game NVAPI Profiles & `.nip` Import/Export:** Discovers installed Steam/Epic/custom games, edits per-executable DRS overrides, and imports/exports validated NVIDIA Profile Inspector `.nip` XML files.
+  - **Backups & Rollback:** Writes an immutable `tweaks_baseline.json` on first live apply, backs up `nvdrsdb0.bin` / `nvdrsdb1.bin`, restores from baseline (preserving current MSI Mode if a baseline file is missing or corrupted), and supports `.json` profile import/export.
 
 - **Experimental Lab (Opt-In)**
-  - Disabled by default; enabled from **About -> Experimental Lab** (`%LOCALAPPDATA%\NvForge\settings.json`).
-  - Strictly read-only `nvml.dll` monitor polling at `1000 ms` only while the view is active: GPU load/memory/power bars, 60-second temperature and power sparklines, PCIe link health check (distinguishing ASPM idle drops from lane-width bottlenecks), and 64-bit throttle reason decoding.
-  - **PresentMon A/B Tweak Verifier:** Offline Intel PresentMon v1/v2 CSV import and optional Intel PresentMon CLI capture (with HTTPS-allowlisted download preview/provisioning); computes `1000/Mean(ms)` Avg FPS, `P99` / `P99.9` lows, and stutter count with a +/-3% margin-of-error verdict, overlaid frame-time chart, and Markdown report export.
-  - **Power & Fan Control:** Session-only official NVML power limit clamped strictly to VBIOS bounds and software fan curve with unbypassable thermal floors (`>= 40%` at `65 C`, `>= 65%` at `75 C`, emergency `100%` override at `min(83 C, shutdown - 10 C)`), configurable hysteresis, 3-failure fail-safe watchdog, and guaranteed hardware Auto restore on stop or exit.
+  - Hidden by default; enable from **About -> Experimental Lab** (`%LOCALAPPDATA%\NvForge\settings.json`).
+  - **GPU Health (Read-Only):** Polls `nvml.dll` at `1000 ms` only while the tab is visible, displaying load/memory/power bars, 60-second temperature and power sparklines, PCIe link health (separating idle ASPM gen drops from lane-width reductions), and 64-bit throttle reason flags.
+  - **PresentMon A/B Tweak Verifier (Read-Only CSV / Live ETW Capture):** Imports Intel PresentMon v1/v2 CSVs offline without elevation, or runs an optional Intel-signed PresentMon CLI capture (requires Administrator). Isolates the target or dominant non-system process, computes `1000/Mean(ms)` Avg FPS, `P99` / `P99.9` lows, and stutter count with a +/-3% noise threshold, plots overlaid frame times, and copies a Markdown report.
+  - **Power & Fan Control (Live Hardware Control):** Session-only NVML power limit clamped to VBIOS bounds and a software fan curve with enforced thermal floors (`>= 40%` at `65 C`, `>= 65%` at `75 C`, emergency `100%` override at `min(83 C, shutdown - 10 C)`), configurable hysteresis, a 3-failure watchdog, and automatic hardware Auto restoration on stop, suspend, or exit.
 
-## Windows SmartScreen
+## Known Limitations
 
-Release binaries built by GitHub Actions are currently unsigned. Windows Defender SmartScreen may display a *"Windows protected your PC"* prompt on first launch.
+- **Elevation requirements:** Diagnostics, offline PresentMon CSV analysis, NVML monitoring, and Dry-Run previews work without Administrator rights. Live registry/service/driver writes, NvPurge, PresentMon ETW capture, and NVML power/fan writes require running NvForge as Administrator.
+- **Hardware & driver support:** NVML power limit and manual fan control depend on GPU/driver support (some laptop GPUs and drivers report `NotSupported`). Tuning settings apply only to the current session and do not persist across reboots; voltage and clock overclocking are not implemented.
+- **Safe Mode & BitLocker:** Changing BCD Safe Boot on systems with BitLocker or Device Encryption can prompt for a 48-digit BitLocker recovery key, and Windows Hello PIN may not work in Safe Mode. Have your recovery key and account password ready before enabling Safe Boot.
+- **Unsigned binaries:** GitHub Actions release executables are currently unsigned, so Windows Defender SmartScreen may warn on first launch.
 
-All official binaries are built directly from this repository by [`.github/workflows/release.yml`](.github/workflows/release.yml). You can audit the source or build locally from source below.
+## Windows SmartScreen & Verification
+
+All official binaries are built from this repository by [`.github/workflows/release.yml`](.github/workflows/release.yml). You can inspect the code or build locally from source below.
 
 ### Release v0.5.0 Verification
 
@@ -72,7 +76,7 @@ All official binaries are built directly from this repository by [`.github/workf
 
 ![VirusTotal Report v0.5.0](docs/screenshots/virustotal_v0.5.0.png)
 
-Every GitHub Release on the [Releases page](https://github.com/Artem-462/NvForge/releases) also attaches an auto-generated `SHA256SUMS.txt` checksum file. You can verify a downloaded binary locally with PowerShell:
+Each GitHub Release on the [Releases page](https://github.com/Artem-462/NvForge/releases) includes a `SHA256SUMS.txt` file. Verify a downloaded binary locally with PowerShell:
 
 ```powershell
 Get-FileHash .\NvForge.exe -Algorithm SHA256
@@ -94,7 +98,7 @@ dotnet restore NvForge.sln
 # Build Release
 dotnet build NvForge.sln -c Release
 
-# Run unit tests (mocked/temp-sandboxed, no host mutations)
+# Run unit tests (offline/mocked, temp-sandboxed, no host mutations)
 dotnet test NvForge.sln -c Release
 
 # Run the desktop application

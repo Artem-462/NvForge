@@ -39,6 +39,7 @@ public sealed partial class FanCurvePointViewModel : ObservableObject
     private int _effectiveFanSpeedPercent;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TooltipText))]
     private bool _isSafetyFloorRaised;
 
     [ObservableProperty]
@@ -61,7 +62,7 @@ public sealed partial class FanCurvePointViewModel : ObservableObject
 }
 
 /// <summary>
-/// Presentation model for Safe Power & Fan Control inside Experimental Lab.
+/// ViewModel for session-only NVML power limit and software fan curve control.
 /// </summary>
 public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposable
 {
@@ -218,6 +219,24 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
 
     [ObservableProperty]
     private PointCollection _effectiveCurveAreaPoints = EmptyPoints;
+
+    [ObservableProperty]
+    private double _graphCanvasWidth = 520.0;
+
+    [ObservableProperty]
+    private double _graphCanvasHeight = 200.0;
+
+    [ObservableProperty]
+    private double _axis35LineX;
+
+    [ObservableProperty]
+    private double _axis50LineX;
+
+    [ObservableProperty]
+    private double _axis35LabelLeft;
+
+    [ObservableProperty]
+    private double _axis50LabelLeft;
 
     [ObservableProperty]
     private double _floor65LineX;
@@ -954,6 +973,13 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
         double w = Math.Max(100.0, _graphWidth);
         double h = Math.Max(80.0, _graphHeight);
 
+        GraphCanvasWidth = w;
+        GraphCanvasHeight = h;
+
+        Axis35LineX = TempToX(35, w);
+        Axis50LineX = TempToX(50, w);
+        Axis35LabelLeft = Math.Max(0.0, Axis35LineX - 16.0);
+        Axis50LabelLeft = Math.Max(0.0, Axis50LineX - 16.0);
         Floor65LineX = TempToX(FanCurveSafetyPolicy.Tier1TempC, w);
         Floor75LineX = TempToX(FanCurveSafetyPolicy.Tier2TempC, w);
         EmergencyLineX = TempToX(EffectiveEmergencyTempC, w);

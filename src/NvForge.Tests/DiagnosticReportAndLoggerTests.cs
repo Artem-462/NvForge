@@ -102,8 +102,11 @@ public sealed class DiagnosticReportAndLoggerTests
     [Fact]
     public void AppVersionInfo_ResolvesCurrentVersionAndStripsCommitSuffix()
     {
-        Assert.Equal("0.5.0", AppVersionInfo.Current);
-        Assert.Equal("0.5.0", new SystemDiagnosticReport().AppVersion);
+        string expectedVersion = AppVersionInfo.GetVersion(typeof(AppVersionInfo).Assembly);
+        Assert.False(string.IsNullOrWhiteSpace(expectedVersion));
+        Assert.NotEqual(AppVersionInfo.FallbackVersion, expectedVersion);
+        Assert.Equal(expectedVersion, AppVersionInfo.Current);
+        Assert.Equal(AppVersionInfo.Current, new SystemDiagnosticReport().AppVersion);
         Assert.Equal("0.4.0", AppVersionInfo.NormalizeVersionString("0.4.0+abcdef1234"));
         Assert.Equal("0.4.0-rc.1", AppVersionInfo.NormalizeVersionString(" v0.4.0-rc.1+deadbeef "));
         Assert.Null(AppVersionInfo.NormalizeVersionString(null));

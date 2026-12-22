@@ -185,14 +185,14 @@ public sealed class SafeTweaksService
                 else
                 {
                     errors++;
-                    _logger.LogError("SafeTweaks", $"[ERROR] {drsError}");
+                    _logger.LogError("SafeTweaks", drsError);
                 }
             }
         }
         catch (Exception ex)
         {
             errors++;
-            _logger.LogError("SafeTweaks", $"[ERROR] Failed while applying tweaks: {ex.Message}");
+            _logger.LogError("SafeTweaks", $"Failed while applying tweaks: {ex.Message}");
         }
 
         return new SafeTweaksApplyResult
@@ -217,7 +217,8 @@ public sealed class SafeTweaksService
         CancellationToken cancellationToken)
     {
         SafeTweaksSystemState currentState = await ScanInternalAsync(cancellationToken).ConfigureAwait(false);
-        TweakBaselineSnapshot? savedBaseline = _snapshotService.LoadBaseline();
+        BaselineLoadResult baselineLoad = _snapshotService.LoadBaselineDetailed();
+        TweakBaselineSnapshot? savedBaseline = baselineLoad.Snapshot;
 
         if (!isDryRun && !currentState.IsAdministrator)
         {
@@ -246,11 +247,27 @@ public sealed class SafeTweaksService
         {
             if (savedBaseline is not null)
             {
-                (int msiRestored, _, bool msiChanged) = _msiTweak.RestoreFromBaseline(savedBaseline.MsiDevices, isDryRun);
-                restored += msiRestored;
-                if (msiChanged && !isDryRun)
+                if (savedBaseline.MsiDevices.Count == 0 && currentState.MsiMode.Devices.Count > 0)
                 {
-                    rebootRecommended = true;
+                    _logger.LogWarning(
+                        "SafeTweaks",
+                        "Saved baseline snapshot contains no MSI device entries; preserving current GPU MSI Mode state.");
+                    (int msiPreservedRestored, _, bool msiPreservedChanged) =
+                        _msiTweak.RestoreWithoutBaseline(currentState.MsiMode.Devices, isDryRun);
+                    restored += msiPreservedRestored;
+                    if (msiPreservedChanged && !isDryRun)
+                    {
+                        rebootRecommended = true;
+                    }
+                }
+                else
+                {
+                    (int msiRestored, _, bool msiChanged) = _msiTweak.RestoreFromBaseline(savedBaseline.MsiDevices, isDryRun);
+                    restored += msiRestored;
+                    if (msiChanged && !isDryRun)
+                    {
+                        rebootRecommended = true;
+                    }
                 }
 
                 if (_mpoTweak.RestoreFromBaseline(savedBaseline.OriginalOverlayTestMode, isDryRun))
@@ -293,13 +310,22 @@ public sealed class SafeTweaksService
             }
             else
             {
-                SafeTweaksDesiredConfig defaults = SafeTweaksPresets.WindowsAndNvidiaDefaults();
-                (int msiRestored, _, bool msiChanged) = _msiTweak.Apply(currentState.MsiMode.Devices, defaults.EnableMsiMode, defaults.MsiPriority, isDryRun);
+                string baselineReason = baselineLoad.Status == BaselineLoadStatus.Corrupted
+                    ? $"Baseline snapshot '{_snapshotService.BaselineFilePath}' is corrupted or unreadable ({baselineLoad.ErrorMessage})."
+                    : $"Baseline snapshot '{_snapshotService.BaselineFilePath}' was not found.";
+
+                _logger.LogWarning(
+                    "SafeTweaks",
+                    $"{baselineReason} Falling back to safe Windows/NVIDIA defaults while preserving current GPU MSI Mode state (MSISupported will not be forced to 0).");
+
+                (int msiRestored, _, bool msiChanged) = _msiTweak.RestoreWithoutBaseline(currentState.MsiMode.Devices, isDryRun);
                 restored += msiRestored;
                 if (msiChanged && !isDryRun)
                 {
                     rebootRecommended = true;
                 }
+
+                SafeTweaksDesiredConfig defaults = SafeTweaksPresets.WindowsAndNvidiaDefaultsForState(currentState.MsiMode);
 
                 if (_mpoTweak.Apply(defaults.DisableMpo, isDryRun))
                 {
@@ -341,7 +367,7 @@ public sealed class SafeTweaksService
         catch (Exception ex)
         {
             errors++;
-            _logger.LogError("SafeTweaks", $"[ERROR] Failed to restore baseline: {ex.Message}");
+            _logger.LogError("SafeTweaks", $"Failed to restore baseline: {ex.Message}");
         }
 
         return new SafeTweaksRestoreResult

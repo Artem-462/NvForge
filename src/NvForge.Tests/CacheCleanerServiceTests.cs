@@ -2,6 +2,7 @@ using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Core.Services;
+using NvForge.Tests.TestDoubles;
 using Xunit;
 
 namespace NvForge.Tests;

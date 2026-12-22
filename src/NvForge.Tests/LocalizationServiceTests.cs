@@ -82,7 +82,7 @@ public sealed class LocalizationServiceTests : IDisposable
     }
 
     [Fact]
-    public void RepositoryLocales_AllJsonFilesHaveFullSymmetricParityAndZeroEmDashes()
+    public void RepositoryLocales_HaveSymmetricKeyParityAndMatchingFormatPlaceholders()
     {
         string? repoRoot = FindRepoRoot();
         Assert.NotNull(repoRoot);
@@ -103,12 +103,17 @@ public sealed class LocalizationServiceTests : IDisposable
             Assert.False(string.IsNullOrWhiteSpace(en[key]), $"en.json has blank value for '{key}'.");
             Assert.False(string.IsNullOrWhiteSpace(ru[key]), $"ru.json has blank value for '{key}'.");
             Assert.False(string.IsNullOrWhiteSpace(uk[key]), $"uk.json has blank value for '{key}'.");
-            Assert.DoesNotContain('\u2014', en[key]);
-            Assert.DoesNotContain('\u2013', en[key]);
-            Assert.DoesNotContain('\u2014', ru[key]);
-            Assert.DoesNotContain('\u2013', ru[key]);
-            Assert.DoesNotContain('\u2014', uk[key]);
-            Assert.DoesNotContain('\u2013', uk[key]);
+
+            string[] enPlaceholders = ExtractFormatPlaceholderIndices(en[key]);
+            string[] ruPlaceholders = ExtractFormatPlaceholderIndices(ru[key]);
+            string[] ukPlaceholders = ExtractFormatPlaceholderIndices(uk[key]);
+
+            Assert.True(
+                enPlaceholders.SequenceEqual(ruPlaceholders),
+                $"Format placeholder mismatch in ru.json for key '{key}': en=[{string.Join(",", enPlaceholders)}] vs ru=[{string.Join(",", ruPlaceholders)}].");
+            Assert.True(
+                enPlaceholders.SequenceEqual(ukPlaceholders),
+                $"Format placeholder mismatch in uk.json for key '{key}': en=[{string.Join(",", enPlaceholders)}] vs uk=[{string.Join(",", ukPlaceholders)}].");
         }
 
         foreach (string key in ru.Keys)
@@ -123,7 +128,7 @@ public sealed class LocalizationServiceTests : IDisposable
     }
 
     [Fact]
-    public void RepositoryXamlAndSourceFiles_AllLocKeysResolveAndZeroEmOrEnDashes()
+    public void RepositoryXamlAndLocales_AllLocKeysResolveAndZeroUnusedOrphanedKeysExist()
     {
         string? repoRoot = FindRepoRoot();
         Assert.NotNull(repoRoot);
@@ -132,16 +137,11 @@ public sealed class LocalizationServiceTests : IDisposable
         Dictionary<string, string> en = ReadLocale(Path.Combine(localesDir, "en.json"));
 
         string uiDir = Path.Combine(repoRoot!, "src", "NvForge.UI");
-        var locRegex = new Regex(@"\{loc:Loc\s+([A-Za-z0-9_]+)\}", RegexOptions.Compiled);
+        string coreDir = Path.Combine(repoRoot!, "src", "NvForge.Core");
+        var locRegex = new Regex(@"\{loc:Loc\s+([A-Za-z0-9_]+)\}");
 
-        foreach (string xamlFile in Directory.EnumerateFiles(uiDir, "*.xaml", SearchOption.AllDirectories))
+        foreach (string xamlFile in EnumerateProjectFiles(uiDir, "*.xaml"))
         {
-            if (xamlFile.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) ||
-                xamlFile.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
             string content = File.ReadAllText(xamlFile);
             foreach (Match match in locRegex.Matches(content))
             {
@@ -150,26 +150,47 @@ public sealed class LocalizationServiceTests : IDisposable
             }
         }
 
-        string srcDir = Path.Combine(repoRoot!, "src");
-        string[] auditedFiles = Directory.EnumerateFiles(srcDir, "*.*", SearchOption.AllDirectories)
+        var sourceTexts = new List<string>();
+        foreach (string file in EnumerateProjectFiles(uiDir, "*.xaml")
+            .Concat(EnumerateProjectFiles(uiDir, "*.cs"))
+            .Concat(EnumerateProjectFiles(coreDir, "*.cs")))
+        {
+            sourceTexts.Add(File.ReadAllText(file));
+        }
+
+        string combinedCorpus = string.Join('\n', sourceTexts);
+        var unusedKeys = new List<string>();
+        foreach (string key in en.Keys)
+        {
+            if (!combinedCorpus.Contains(key, StringComparison.Ordinal))
+            {
+                unusedKeys.Add(key);
+            }
+        }
+
+        Assert.True(
+            unusedKeys.Count == 0,
+            $"Found unused localization key(s) in en.json: {string.Join(", ", unusedKeys)}");
+    }
+
+    private static string[] ExtractFormatPlaceholderIndices(string template)
+    {
+        // Strip escaped double braces before extracting {0}, {1:F0}, etc.
+        string unescaped = template.Replace("{{", string.Empty, StringComparison.Ordinal)
+                                   .Replace("}}", string.Empty, StringComparison.Ordinal);
+
+        return Regex.Matches(unescaped, @"\{(\d+)(?:[,:][^}]*)?\}")
+            .Select(m => m.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(int.Parse)
+            .ToArray();
+    }
+
+    private static IEnumerable<string> EnumerateProjectFiles(string rootDir, string searchPattern) =>
+        Directory.EnumerateFiles(rootDir, searchPattern, SearchOption.AllDirectories)
             .Where(path =>
                 !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) &&
-                !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) &&
-                (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ||
-                 path.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase) ||
-                 path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
-            .Append(Path.Combine(repoRoot!, "README.md"))
-            .ToArray();
-
-        var stageRegex = new Regex(@"\bStage\s+\d", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-        foreach (string file in auditedFiles)
-        {
-            string text = File.ReadAllText(file);
-            Assert.DoesNotContain('\u2014', text);
-            Assert.DoesNotContain('\u2013', text);
-            Assert.False(stageRegex.IsMatch(text), $"File '{Path.GetFileName(file)}' still contains development-stage jargon.");
-        }
-    }
+                !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase));
 
     private static Dictionary<string, string> ReadLocale(string path)
     {

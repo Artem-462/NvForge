@@ -1,7 +1,7 @@
 namespace NvForge.Core.Experimental.Benchmarking;
 
 /// <summary>
-/// Evaluates Run A (Baseline) vs Run B (After Tweak) with scientific rigor and margin-of-error guards.
+/// Compares Run A (Baseline) against Run B (After Tweak) using a +/-3% noise threshold and sample-validity checks.
 /// </summary>
 public static class TweakVerdictEvaluator
 {

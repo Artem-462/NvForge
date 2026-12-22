@@ -391,7 +391,6 @@ public sealed class AppUpdateService : IAppUpdateService
                 continue;
             }
 
-            trimmed = trimmed.Replace('\u2014', '-').Replace('\u2013', '-');
             lines.Add(trimmed);
             if (lines.Count >= 3)
             {

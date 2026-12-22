@@ -7,6 +7,7 @@ using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Core.Services;
+using NvForge.Tests.TestDoubles;
 using NvForge.UI.ViewModels;
 using Xunit;
 

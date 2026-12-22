@@ -23,7 +23,7 @@ public enum DriverStudioTab
 }
 
 /// <summary>
-/// Presentation model for Driver Studio: NvPurge uninstaller, clean driver installer builder, and cache cleaner.
+/// ViewModel for Driver Studio: NvPurge uninstaller, clean driver installer builder, and cache cleaner.
 /// </summary>
 public sealed partial class DriverStudioViewModel : ObservableObject, IDisposable
 {
@@ -56,6 +56,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     private object[] _driverFinderStatusArgs = [];
     private string? _stripperStatusKey;
     private object[] _stripperStatusArgs = [];
+    private string? _safeBootWarningKey;
     private bool _disposed;
 
     public event EventHandler? DriverLookupStateChanged;
@@ -138,9 +139,20 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     private string _purgeStepProgressText = string.Empty;
 
+    [ObservableProperty]
+    private bool _isSafeBootWarningVisible;
+
+    [ObservableProperty]
+    private bool _isSafeBootBitLockerDetected;
+
+    [ObservableProperty]
+    private string _safeBootWarningMessage = string.Empty;
+
     // --- Tab B: Clean Driver Installer State ---
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasInstallerSelected))]
+    [NotifyPropertyChangedFor(nameof(CanInspectInstaller))]
+    [NotifyCanExecuteChangedFor(nameof(InspectInstallerCommand))]
     private string _selectedInstallerPath = string.Empty;
 
     [ObservableProperty]
@@ -164,6 +176,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     private string _sevenZipDownloadProgressText = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanInspectInstaller))]
+    [NotifyCanExecuteChangedFor(nameof(InspectInstallerCommand))]
     private bool _isStripperBusy;
 
     [ObservableProperty]
@@ -277,6 +291,9 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     private bool _hasCacheStatusMessage;
 
+    [ObservableProperty]
+    private bool _isCacheStatusError;
+
     public DriverStudioViewModel(
         NvPurgeService purgeService,
         DriverStripperService stripperService,
@@ -345,6 +362,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     public bool IsNotDownloadingSevenZip => !IsDownloadingSevenZip;
     public bool CanDownloadSevenZip => _sevenZipProvisioningService is not null;
     public bool HasInstallerSelected => !string.IsNullOrWhiteSpace(SelectedInstallerPath);
+    public bool CanInspectInstaller => HasInstallerSelected && !IsStripperBusy;
     public bool HasSanitizedCfgPreview => !string.IsNullOrWhiteSpace(SanitizedSetupCfgPreview);
     public bool HasBuiltOutput => !string.IsNullOrWhiteSpace(BuiltOutputDirectory);
     public bool CanLaunchSetupExe => LastBuildWasLive && !string.IsNullOrWhiteSpace(BuiltSetupExePath);
@@ -574,7 +592,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             PurgeStatusMessage = ex.Message;
             HasPurgeStatusMessage = true;
             IsPurgeStatusError = true;
-            _logger.LogError("NvPurge", $"[ERROR] Scan failed: {ex.Message}");
+            _logger.LogError("NvPurge", $"Scan failed: {ex.Message}");
         }
         finally
         {
@@ -677,7 +695,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             PurgeStatusMessage = ex.Message;
             HasPurgeStatusMessage = true;
             IsPurgeStatusError = true;
-            _logger.LogError("NvPurge", $"[ERROR] Execution failed: {ex.Message}");
+            _logger.LogError("NvPurge", $"Execution failed: {ex.Message}");
         }
         finally
         {
@@ -721,6 +739,24 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     private async Task EnableSafeModeBootAsync()
     {
+        BitLockerStatusInfo bitLocker = await _purgeService.CheckSystemDriveBitLockerStatusAsync();
+        IsSafeBootBitLockerDetected = bitLocker.ProtectionState == BitLockerProtectionState.On;
+        _safeBootWarningKey = bitLocker.ProtectionState switch
+        {
+            BitLockerProtectionState.On => "NvPurge_SafeBootWarnBody_BitLockerOn",
+            BitLockerProtectionState.Off => "NvPurge_SafeBootWarnBody_BitLockerOff",
+            _ => "NvPurge_SafeBootWarnBody_BitLockerUnknown"
+        };
+        SafeBootWarningMessage = _localization.GetString(_safeBootWarningKey);
+        IsSafeBootWarningVisible = true;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmEnableSafeModeBootAsync()
+    {
+        IsSafeBootWarningVisible = false;
+        _safeBootWarningKey = null;
+
         bool ok = await _purgeService.ConfigureSafeModeBootAsync(enableSafeMode: true, IsDryRunMode);
         PurgeStatusMessage = ok
             ? (IsDryRunMode
@@ -729,6 +765,15 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             : _localization.GetString("NvPurge_BlockedAdmin");
         HasPurgeStatusMessage = true;
         IsPurgeStatusError = !ok;
+    }
+
+    [RelayCommand]
+    private void CancelSafeModeBootPrompt()
+    {
+        IsSafeBootWarningVisible = false;
+        IsSafeBootBitLockerDetected = false;
+        _safeBootWarningKey = null;
+        SafeBootWarningMessage = string.Empty;
     }
 
     [RelayCommand]
@@ -885,7 +930,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         _shellLauncher.OpenUrl("https://www.7-zip.org/");
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanInspectInstaller))]
     private async Task InspectInstallerAsync()
     {
         if (IsStripperBusy)
@@ -962,7 +1007,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             StripperStatusMessage = ex.Message;
             HasStripperStatusMessage = true;
             IsStripperStatusError = true;
-            _logger.LogError("DriverStripper", $"[ERROR] Installer inspection failed: {ex.Message}");
+            _logger.LogError("DriverStripper", $"Installer inspection failed: {ex.Message}");
         }
         finally
         {
@@ -1032,7 +1077,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             StripperStatusMessage = ex.Message;
             HasStripperStatusMessage = true;
             IsStripperStatusError = true;
-            _logger.LogError("DriverStripper", $"[ERROR] Build failed: {ex.Message}");
+            _logger.LogError("DriverStripper", $"Build failed: {ex.Message}");
         }
         finally
         {
@@ -1187,7 +1232,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         {
             HasDriverLookupError = true;
             SetDriverFinderRawStatus(ex.Message);
-            _logger.LogError("DriverCatalog", $"[ERROR] Driver lookup failed: {ex.Message}");
+            _logger.LogError("DriverCatalog", $"Driver lookup failed: {ex.Message}");
         }
         finally
         {
@@ -1335,7 +1380,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         catch (Exception ex)
         {
             SetDownloadStatus("DriverFinder_DownloadFailed", isError: true, ex.Message);
-            _logger.LogError("DriverDownload", $"[ERROR] Unexpected download failure: {ex.Message}");
+            _logger.LogError("DriverDownload", $"Unexpected download failure: {ex.Message}");
         }
         finally
         {
@@ -1373,6 +1418,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
         IsCacheBusy = true;
         HasCacheStatusMessage = false;
+        IsCacheStatusError = false;
 
         try
         {
@@ -1390,7 +1436,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         {
             CacheStatusMessage = ex.Message;
             HasCacheStatusMessage = true;
-            _logger.LogError("CacheCleaner", $"[ERROR] Cache scan failed: {ex.Message}");
+            IsCacheStatusError = true;
+            _logger.LogError("CacheCleaner", $"Cache scan failed: {ex.Message}");
         }
         finally
         {
@@ -1426,6 +1473,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             if (summary.WasDryRun)
             {
                 CacheStatusMessage = _localization.GetString("Cache_DryRunComplete");
+                IsCacheStatusError = false;
             }
             else
             {
@@ -1435,6 +1483,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
                     summary.TotalFreedFormatted,
                     summary.TotalSkippedFiles,
                     summary.AdminSkippedTargets);
+                IsCacheStatusError = summary.TotalFailedFiles > 0 || summary.RejectedTargets > 0;
 
                 IReadOnlyList<CacheTargetInfo> refreshed = await _cacheService.ScanCachesAsync();
                 Dictionary<CacheTargetKind, bool> selectionMap = CacheTargets.ToDictionary(c => c.Model.Kind, c => c.IsSelected);
@@ -1459,7 +1508,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         {
             CacheStatusMessage = ex.Message;
             HasCacheStatusMessage = true;
-            _logger.LogError("CacheCleaner", $"[ERROR] Cache cleanup failed: {ex.Message}");
+            IsCacheStatusError = true;
+            _logger.LogError("CacheCleaner", $"Cache cleanup failed: {ex.Message}");
         }
         finally
         {
@@ -1588,6 +1638,11 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             StripperStatusMessage = _stripperStatusArgs.Length > 0
                 ? _localization.Format(_stripperStatusKey, _stripperStatusArgs)
                 : _localization.GetString(_stripperStatusKey);
+        }
+
+        if (IsSafeBootWarningVisible && !string.IsNullOrWhiteSpace(_safeBootWarningKey))
+        {
+            SafeBootWarningMessage = _localization.GetString(_safeBootWarningKey);
         }
     }
 

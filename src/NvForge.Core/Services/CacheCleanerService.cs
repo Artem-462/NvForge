@@ -99,7 +99,7 @@ public sealed class CacheCleanerService
             if (matchedDef is null)
             {
                 rejected++;
-                _logger.LogError("CacheCleaner", $"[ERROR] Blocked non-allowlisted cache path '{target.Path}'.");
+                _logger.LogError("CacheCleaner", $"Blocked non-allowlisted cache path '{target.Path}'.");
                 outcomes.Add(new CacheTargetCleanupOutcome(
                     target.Kind,
                     target.Path,
@@ -183,7 +183,7 @@ public sealed class CacheCleanerService
 
             foreach (string err in cleanup.ErrorMessages)
             {
-                _logger.LogError("CacheCleaner", $"[ERROR] {err}");
+                _logger.LogError("CacheCleaner", err);
             }
 
             _logger.LogInfo(

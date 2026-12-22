@@ -23,6 +23,7 @@ public sealed record PresentMonParseResult
     public double DurationSeconds { get; init; }
     public int ValidFrameCount { get; init; }
     public int SkippedRowCount { get; init; }
+    public int FilteredRowCount { get; init; }
     public IReadOnlyList<double> FrameTimesMs { get; init; } = Array.Empty<double>();
 }
 

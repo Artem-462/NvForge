@@ -44,7 +44,7 @@ public sealed partial class ThrottlePillDisplayItem : ObservableObject
 }
 
 /// <summary>
-/// Presentation model for the opt-in Experimental Lab NVML hardware monitor.
+/// ViewModel for the opt-in Experimental Lab NVML telemetry monitor and sub-tabs.
 /// </summary>
 public sealed partial class ExperimentalLabViewModel : ObservableObject, IDisposable
 {

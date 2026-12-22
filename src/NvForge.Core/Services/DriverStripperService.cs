@@ -443,7 +443,7 @@ public sealed partial class DriverStripperService
                 ? listResult.StandardOutput
                 : listResult.StandardError;
 
-            _logger.LogError("DriverStripper", $"[ERROR] Failed to list installer contents: {err.Trim()}");
+            _logger.LogError("DriverStripper", $"Failed to list installer contents: {err.Trim()}");
             return new DriverInstallerInspectionResult(
                 false,
                 installerExePath,
@@ -572,7 +572,7 @@ public sealed partial class DriverStripperService
         if (!_fileSystem.FileExists(request.InstallerExePath))
         {
             const string msg = "Installer executable does not exist.";
-            _logger.LogError("DriverStripper", $"[ERROR] {msg}");
+            _logger.LogError("DriverStripper", msg);
             return new DriverStripperBuildResult(
                 false,
                 WasDryRun: false,
@@ -718,7 +718,7 @@ public sealed partial class DriverStripperService
             string err = string.IsNullOrWhiteSpace(extractResult.StandardError)
                 ? extractResult.StandardOutput
                 : extractResult.StandardError;
-            _logger.LogError("DriverStripper", $"[ERROR] 7-Zip extraction failed (exit {extractResult.ExitCode}): {err.Trim()}");
+            _logger.LogError("DriverStripper", $"7-Zip extraction failed (exit {extractResult.ExitCode}): {err.Trim()}");
             return new DriverStripperBuildResult(
                 false,
                 WasDryRun: false,
@@ -1046,6 +1046,6 @@ public sealed partial class DriverStripperService
         return false;
     }
 
-    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._ -]{0,127}\z", RegexOptions.CultureInvariant | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._ -]{0,127}\z", RegexOptions.CultureInvariant)]
     private static partial Regex SafeModuleNameRegex();
 }

@@ -4,7 +4,7 @@ using System.Text;
 namespace NvForge.Core.Experimental.Benchmarking;
 
 /// <summary>
-/// Formats A/B PresentMon comparisons as clean GitHub/Reddit-ready Markdown tables.
+/// Formats A/B PresentMon comparisons as Markdown tables.
 /// </summary>
 public static class BenchmarkReportFormatter
 {

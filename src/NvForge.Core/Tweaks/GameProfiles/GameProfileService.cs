@@ -260,7 +260,7 @@ public sealed class GameProfileService
             };
         }
 
-        _logger.LogError("GameProfiles.NVAPI", $"[ERROR] Failed to write DRS profile '{targetProfileName}': {opResult.Message}");
+        _logger.LogError("GameProfiles.NVAPI", $"Failed to write DRS profile '{targetProfileName}': {opResult.Message}");
         return new GameProfileApplyResult
         {
             WasDryRun = false,
@@ -320,7 +320,7 @@ public sealed class GameProfileService
             };
         }
 
-        _logger.LogError("GameProfiles.NVAPI", $"[ERROR] Failed to reset DRS profile for '{game.Name}': {opResult.Message}");
+        _logger.LogError("GameProfiles.NVAPI", $"Failed to reset DRS profile for '{game.Name}': {opResult.Message}");
         return new GameProfileResetResult
         {
             WasDryRun = false,
@@ -524,7 +524,7 @@ public sealed class GameProfileService
             NvApiDrsOperationResult opResult = _drsClient.WriteProfileSettings(request);
             if (!opResult.Succeeded)
             {
-                _logger.LogError("GameProfiles.NIP", $"[ERROR] Failed to import profile '{profile.ProfileName}': {opResult.Message}");
+                _logger.LogError("GameProfiles.NIP", $"Failed to import profile '{profile.ProfileName}': {opResult.Message}");
                 return new NipImportResult
                 {
                     WasDryRun = false,

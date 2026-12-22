@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using NvForge.Core.Abstractions;
 using NvForge.Core.DriverCatalog;
 using NvForge.Core.Logging;
+using NvForge.Core.Models;
 using Xunit;
 
 namespace NvForge.Tests;
@@ -223,7 +224,10 @@ public sealed class NvidiaDriverDownloadServiceTests : IDisposable
         Assert.True(result.WasCancelled);
         Assert.False(File.Exists(result.TargetFilePath));
         Assert.False(File.Exists(result.TargetFilePath + ".part"));
-        Assert.Contains(logger.Entries, e => e.Message.Contains("[INFO]", StringComparison.Ordinal));
+        Assert.Contains(
+            logger.Entries,
+            e => e.Level == DiagnosticLogLevel.Info &&
+                 e.Message.Contains("cancelled", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

@@ -7,6 +7,7 @@ using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 using NvForge.Core.Services;
 using NvForge.Core.Tools;
+using NvForge.Tests.TestDoubles;
 using Xunit;
 
 namespace NvForge.Tests;
@@ -128,13 +129,19 @@ public sealed class ToolProvisioningServicesTests : IDisposable
             return Task.FromResult(resp);
         });
 
-        var runner = new FakeCommandRunner(onRun: (fileName, args) =>
+        var runner = new FakeCommandRunner(onRunRaw: (fileName, rawArgs) =>
         {
             Assert.Equal(WindowsSystemPaths.MsiExec, fileName);
-            Assert.Contains("/a", args);
-            Assert.Contains("/qn", args);
-            string targetArg = args.Single(a => a.StartsWith("TARGETDIR=", StringComparison.Ordinal));
-            string extractRoot = targetArg["TARGETDIR=".Length..];
+            Assert.Contains("/a \"", rawArgs, StringComparison.Ordinal);
+            Assert.Contains("/qn", rawArgs, StringComparison.Ordinal);
+            Assert.Contains("TARGETDIR=\"", rawArgs, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"TARGETDIR=", rawArgs, StringComparison.Ordinal);
+
+            int markerIdx = rawArgs.IndexOf("TARGETDIR=\"", StringComparison.Ordinal);
+            int start = markerIdx + "TARGETDIR=\"".Length;
+            int end = rawArgs.IndexOf('"', start);
+            Assert.True(end > start);
+            string extractRoot = rawArgs[start..end];
             string nested = Path.Combine(extractRoot, "Files", "7-Zip");
             Directory.CreateDirectory(nested);
             File.WriteAllText(Path.Combine(nested, "7z.exe"), "stub-7z-exe");
@@ -153,7 +160,7 @@ public sealed class ToolProvisioningServicesTests : IDisposable
         ToolProvisioningResult result = await service.ProvisionAsync(isDryRun: false);
 
         Assert.True(result.Succeeded, result.ErrorMessage);
-        Assert.Single(runner.Invocations);
+        Assert.Single(runner.RawInvocations);
         Assert.Equal(expectedHash, result.ComputedSha256);
         Assert.True(File.Exists(Path.Combine(service.ToolsDirectory, "7z.exe")));
         Assert.True(File.Exists(Path.Combine(service.ToolsDirectory, "7z.dll")));
@@ -161,6 +168,66 @@ public sealed class ToolProvisioningServicesTests : IDisposable
 
         var stripper = new DriverStripperService(runner, new WindowsFileSystemOperator(), _env, logger);
         Assert.Equal(service.TargetExecutablePath, stripper.DetectSevenZipPath());
+    }
+
+    [Fact]
+    public async Task SevenZip_MsiExecTargetDirFormatting_SupportsSpacesInPathAndRejectsEmbeddedQuotes()
+    {
+        string spacedMsi = @"C:\Users\John Doe\AppData\Local\NvForge\Tools\7-Zip\7z2606-x64.msi";
+        string spacedDir = @"C:\Users\John Doe\AppData\Local\NvForge\Tools\7-Zip\_extract_abc\";
+
+        string formatted = SevenZipProvisioningService.BuildMsiAdminExtractArguments(spacedMsi, spacedDir);
+
+        Assert.Equal(
+            "/a \"C:\\Users\\John Doe\\AppData\\Local\\NvForge\\Tools\\7-Zip\\7z2606-x64.msi\" /qn TARGETDIR=\"C:\\Users\\John Doe\\AppData\\Local\\NvForge\\Tools\\7-Zip\\_extract_abc\"",
+            formatted);
+        Assert.DoesNotContain("\"TARGETDIR=", formatted, StringComparison.Ordinal);
+
+        Assert.Throws<ArgumentException>(() =>
+            SevenZipProvisioningService.BuildMsiAdminExtractArguments(spacedMsi, @"C:\Users\John ""Doe""\extract"));
+        Assert.Throws<ArgumentException>(() =>
+            SevenZipProvisioningService.BuildMsiAdminExtractArguments(spacedMsi, "C:\\Users\\John\nDoe\\extract"));
+        Assert.Throws<ArgumentException>(() =>
+            SevenZipProvisioningService.BuildMsiAdminExtractArguments(@"relative\7z.msi", spacedDir));
+
+        string spacedSandbox = Path.Combine(_sandboxRoot, "John Doe Profile");
+        Directory.CreateDirectory(spacedSandbox);
+        var spacedEnv = new SandboxEnvironmentPathProvider(spacedSandbox);
+        Directory.CreateDirectory(spacedEnv.LocalAppData);
+
+        byte[] payload = Encoding.UTF8.GetBytes("spaced-path-msi");
+        string expectedHash = ComputeSha256Hex(payload);
+        var handler = new AsyncStubHttpMessageHandler((_, _) =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+            resp.Content.Headers.ContentLength = payload.Length;
+            return Task.FromResult(resp);
+        });
+
+        var runner = new FakeCommandRunner(onRunRaw: (_, rawArgs) =>
+        {
+            Assert.Contains("John Doe Profile", rawArgs, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"TARGETDIR=", rawArgs, StringComparison.Ordinal);
+            int start = rawArgs.IndexOf("TARGETDIR=\"", StringComparison.Ordinal) + "TARGETDIR=\"".Length;
+            int end = rawArgs.IndexOf('"', start);
+            string extractRoot = rawArgs[start..end];
+            Directory.CreateDirectory(extractRoot);
+            File.WriteAllText(Path.Combine(extractRoot, "7z.exe"), "exe");
+            File.WriteAllText(Path.Combine(extractRoot, "7z.dll"), "dll");
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var service = new SevenZipProvisioningService(
+            httpClient,
+            runner,
+            spacedEnv,
+            new DiagnosticLogger(),
+            expectedSha256Override: expectedHash);
+
+        ToolProvisioningResult result = await service.ProvisionAsync(isDryRun: false);
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.True(File.Exists(Path.Combine(service.ToolsDirectory, "7z.exe")));
+        Assert.True(File.Exists(Path.Combine(service.ToolsDirectory, "7z.dll")));
     }
 
     [Fact]

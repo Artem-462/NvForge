@@ -97,27 +97,27 @@ public static partial class GpuArchitectureClassifier
         return GpuArchitecture.Unknown;
     }
 
-    [GeneratedRegex(@"\b(RTX\s*50\d{2}|Blackwell|B[12]00)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(RTX\s*50\d{2}|Blackwell|B[12]00)\b", RegexOptions.IgnoreCase)]
     private static partial Regex BlackwellNameRegex();
 
-    [GeneratedRegex(@"\b(RTX\s*40\d{2}|Ada\s+Generation|RTX\s+\d{3,4}\s+Ada|L40S?|L4)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(RTX\s*40\d{2}|Ada\s+Generation|RTX\s+\d{3,4}\s+Ada|L40S?|L4)\b", RegexOptions.IgnoreCase)]
     private static partial Regex AdaNameRegex();
 
-    [GeneratedRegex(@"\b(RTX\s*30\d{2}|RTX\s+A\d{3,4}|A(100|40|30|16|10|2))\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(RTX\s*30\d{2}|RTX\s+A\d{3,4}|A(100|40|30|16|10|2))\b", RegexOptions.IgnoreCase)]
     private static partial Regex AmpereNameRegex();
 
-    [GeneratedRegex(@"\b(RTX\s*20\d{2}|GTX\s*16\d{2}|Quadro\s+RTX\s+\d{4}|TITAN\s+RTX|T(400|600|1000|2000))\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(RTX\s*20\d{2}|GTX\s*16\d{2}|Quadro\s+RTX\s+\d{4}|TITAN\s+RTX|T(400|600|1000|2000))\b", RegexOptions.IgnoreCase)]
     private static partial Regex TuringNameRegex();
 
-    [GeneratedRegex(@"\b(TITAN\s+V|GV100|Tesla\s+V100)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(TITAN\s+V|GV100|Tesla\s+V100)\b", RegexOptions.IgnoreCase)]
     private static partial Regex VoltaNameRegex();
 
-    [GeneratedRegex(@"\b(GTX\s*10\d{2}|GT\s*1030|TITAN\s+Xp|TITAN\s+X\s*\(Pascal\)|Quadro\s+P\d{3,4}|MX(150|230|250|330|350))\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(GTX\s*10\d{2}|GT\s*1030|TITAN\s+Xp|TITAN\s+X\s*\(Pascal\)|Quadro\s+P\d{3,4}|MX(150|230|250|330|350))\b", RegexOptions.IgnoreCase)]
     private static partial Regex PascalNameRegex();
 
-    [GeneratedRegex(@"\b(GTX\s*9\d{2}M?|GTX\s*750(\s*Ti)?|GTX\s*745|GTX\s*8[56]0M|TITAN\s+X|Quadro\s+M\d{3,4}|MX130)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(GTX\s*9\d{2}M?|GTX\s*750(\s*Ti)?|GTX\s*745|GTX\s*8[56]0M|TITAN\s+X|Quadro\s+M\d{3,4}|MX130)\b", RegexOptions.IgnoreCase)]
     private static partial Regex MaxwellNameRegex();
 
-    [GeneratedRegex(@"\b(GTX\s*7[678]\dM?|GTX\s*6\d{2}M?|GT\s*7[1234]0|GT\s*6\d{2}|GTX\s*TITAN(\s+(Black|Z))?|Quadro\s+K\d{3,4})\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(GTX\s*7[678]\dM?|GTX\s*6\d{2}M?|GT\s*7[1234]0|GT\s*6\d{2}|GTX\s*TITAN(\s+(Black|Z))?|Quadro\s+K\d{3,4})\b", RegexOptions.IgnoreCase)]
     private static partial Regex KeplerNameRegex();
 }

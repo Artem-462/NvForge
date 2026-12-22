@@ -88,7 +88,7 @@ public sealed partial class WindowsScheduledTaskOperator : IScheduledTaskOperato
         return result.IsSuccess;
     }
 
-    [GeneratedRegex(@"\A\\(?:[A-Za-z0-9._ {}\-]+\\)*[A-Za-z0-9._ {}\-]+\z", RegexOptions.CultureInvariant | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\A\\(?:[A-Za-z0-9._ {}\-]+\\)*[A-Za-z0-9._ {}\-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex SafeTaskPathRegex();
 
     private IReadOnlyList<ScheduledTaskEntry> EnumerateInternal(CancellationToken cancellationToken)

@@ -27,7 +27,10 @@ public static partial class NvPurgeSafetyPolicy
         "MEDIA",
         "USB",
         "USBConnectorManagers",
-        "SYSTEM"
+        "SYSTEM",
+        "SoftwareComponent",
+        "SoftwareDevice",
+        "Extension"
     };
 
     public static IReadOnlyList<string> AllowedServices { get; } =
@@ -262,12 +265,12 @@ public static partial class NvPurgeSafetyPolicy
         }
     }
 
-    [GeneratedRegex(@"\Aoem[0-9]{1,6}\.inf\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\Aoem[0-9]{1,6}\.inf\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OemInfRegex();
 
-    [GeneratedRegex(@"\A[A-Za-z0-9._-]+\z", RegexOptions.Compiled)]
+    [GeneratedRegex(@"\A[A-Za-z0-9._-]+\z")]
     private static partial Regex SafeServiceNameRegex();
 
-    [GeneratedRegex(@"\A[A-Za-z0-9._ -]+\z", RegexOptions.Compiled)]
+    [GeneratedRegex(@"\A[A-Za-z0-9._ -]+\z")]
     private static partial Regex SafeTaskLeafRegex();
 }

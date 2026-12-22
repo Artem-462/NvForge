@@ -4,13 +4,13 @@ using NvForge.Core.Abstractions;
 namespace NvForge.Core.Infrastructure;
 
 /// <summary>
-/// Runs OS commands safely via ProcessStartInfo.ArgumentList with timeout and output capture.
+/// Runs OS commands via ProcessStartInfo with timeout and redirected stdout/stderr capture.
 /// </summary>
 public sealed class WindowsSystemCommandRunner : ISystemCommandRunner
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(120);
 
-    public async Task<CommandExecutionResult> RunAsync(
+    public Task<CommandExecutionResult> RunAsync(
         string fileName,
         IReadOnlyList<string> arguments,
         string? workingDirectory = null,
@@ -20,6 +20,41 @@ public sealed class WindowsSystemCommandRunner : ISystemCommandRunner
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
         ArgumentNullException.ThrowIfNull(arguments);
 
+        ProcessStartInfo startInfo = CreateBaseStartInfo(fileName, workingDirectory);
+        foreach (string arg in arguments)
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        return RunProcessAsync(startInfo, timeout, cancellationToken);
+    }
+
+    public Task<CommandExecutionResult> RunWithRawArgumentsAsync(
+        string fileName,
+        string rawArguments,
+        string? workingDirectory = null,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        ArgumentNullException.ThrowIfNull(rawArguments);
+
+        foreach (char c in rawArguments)
+        {
+            if (char.IsControl(c))
+            {
+                throw new ArgumentException("Raw command arguments cannot contain control characters.", nameof(rawArguments));
+            }
+        }
+
+        ProcessStartInfo startInfo = CreateBaseStartInfo(fileName, workingDirectory);
+        startInfo.Arguments = rawArguments;
+
+        return RunProcessAsync(startInfo, timeout, cancellationToken);
+    }
+
+    private static ProcessStartInfo CreateBaseStartInfo(string fileName, string? workingDirectory)
+    {
         var startInfo = new ProcessStartInfo
         {
             FileName = fileName,
@@ -34,15 +69,18 @@ public sealed class WindowsSystemCommandRunner : ISystemCommandRunner
             startInfo.WorkingDirectory = workingDirectory;
         }
 
-        foreach (string arg in arguments)
-        {
-            startInfo.ArgumentList.Add(arg);
-        }
+        return startInfo;
+    }
 
+    private static async Task<CommandExecutionResult> RunProcessAsync(
+        ProcessStartInfo startInfo,
+        TimeSpan? timeout,
+        CancellationToken cancellationToken)
+    {
         using var process = new Process { StartInfo = startInfo };
         if (!process.Start())
         {
-            return new CommandExecutionResult(-1, string.Empty, $"Failed to start '{fileName}'.");
+            return new CommandExecutionResult(-1, string.Empty, $"Failed to start '{startInfo.FileName}'.");
         }
 
         Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);

@@ -7,6 +7,7 @@ internal static class WindowsSystemPaths
 {
     public static string PnpUtil => ResolveSystem32Binary("pnputil.exe");
     public static string BcdEdit => ResolveSystem32Binary("bcdedit.exe");
+    public static string ManageBde => ResolveSystem32Binary("manage-bde.exe");
     public static string MsiExec => ResolveSystem32Binary("msiexec.exe");
     public static string Sc => ResolveSystem32Binary("sc.exe");
     public static string SchTasks => ResolveSystem32Binary("schtasks.exe");

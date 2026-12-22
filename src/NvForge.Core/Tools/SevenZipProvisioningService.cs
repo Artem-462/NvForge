@@ -6,7 +6,7 @@ using NvForge.Core.Logging;
 namespace NvForge.Core.Tools;
 
 /// <summary>
-/// Downloads the official 7-Zip x64 MSI with strict HTTPS and SHA-256 verification,
+/// Downloads the official 7-Zip x64 MSI with HTTPS and SHA-256 verification,
 /// then extracts 7z.exe and 7z.dll without admin rights using msiexec /a into
 /// %LOCALAPPDATA%\NvForge\Tools\7-Zip\.
 /// </summary>
@@ -52,6 +52,17 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
 
     public string ToolsDirectory => Path.Combine(_env.LocalAppData, "NvForge", "Tools", "7-Zip");
     public string TargetExecutablePath => Path.Combine(ToolsDirectory, "7z.exe");
+
+    /// <summary>
+    /// Formats a raw msiexec /a argument string so TARGETDIR="&lt;dir&gt;" works when paths contain spaces.
+    /// ProcessStartInfo.ArgumentList wraps the entire TARGETDIR=... token in outer quotes, causing exit code 1639.
+    /// </summary>
+    public static string BuildMsiAdminExtractArguments(string msiPath, string extractDirectory)
+    {
+        string cleanMsi = ValidateMsiPathArgument(msiPath, nameof(msiPath));
+        string cleanTargetDir = ValidateMsiPathArgument(extractDirectory, nameof(extractDirectory));
+        return $"/a \"{cleanMsi}\" /qn TARGETDIR=\"{cleanTargetDir}\"";
+    }
 
     public async Task<ToolProvisioningResult> ProvisionAsync(
         bool isDryRun,
@@ -121,6 +132,8 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
         Directory.CreateDirectory(ToolsDirectory);
         string partPath = msiPath + ".part";
         string extractDir = Path.Combine(ToolsDirectory, $"_extract_{Guid.NewGuid():N}");
+        string stagedExePath = Path.Combine(ToolsDirectory, $"7z.exe.{Guid.NewGuid():N}.tmp");
+        string stagedDllPath = Path.Combine(ToolsDirectory, $"7z.dll.{Guid.NewGuid():N}.tmp");
         TryDeleteFileQuietly(partPath);
         TryDeleteFileQuietly(msiPath);
 
@@ -195,7 +208,7 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
             if (!response.IsSuccessStatusCode)
             {
                 string msg = $"HTTP {(int)response.StatusCode} ({response.ReasonPhrase})";
-                _logger.LogError(LogCategory, $"[ERROR] 7-Zip download failed: {msg}");
+                _logger.LogError(LogCategory, $"7-Zip download failed: {msg}");
                 return new ToolProvisioningResult
                 {
                     Succeeded = false,
@@ -250,7 +263,7 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
             {
                 TryDeleteFileQuietly(partPath);
                 const string msg = "Downloaded 7-Zip MSI was empty or incomplete.";
-                _logger.LogError(LogCategory, $"[ERROR] {msg}");
+                _logger.LogError(LogCategory, msg);
                 return new ToolProvisioningResult
                 {
                     Succeeded = false,
@@ -284,16 +297,16 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
                 };
             }
 
-            _logger.LogInfo(LogCategory, $"[INFO] Verified 7-Zip v{PinnedVersion} MSI SHA-256: {computedSha256}");
+            _logger.LogInfo(LogCategory, $"Verified 7-Zip v{PinnedVersion} MSI SHA-256: {computedSha256}");
             File.Move(partPath, msiPath, overwrite: true);
 
             progress?.Report(new ToolDownloadProgress(bytesWritten, totalBytes ?? bytesWritten, 100.0, "extracting"));
             Directory.CreateDirectory(extractDir);
 
-            string targetDirArg = $"TARGETDIR={extractDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)}";
-            CommandExecutionResult msiResult = await _commandRunner.RunAsync(
+            string rawMsiArgs = BuildMsiAdminExtractArguments(msiPath, extractDir);
+            CommandExecutionResult msiResult = await _commandRunner.RunWithRawArgumentsAsync(
                 WindowsSystemPaths.MsiExec,
-                ["/a", msiPath, "/qn", targetDirArg],
+                rawMsiArgs,
                 timeout: TimeSpan.FromSeconds(120),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -302,7 +315,7 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
                 string detail = string.IsNullOrWhiteSpace(msiResult.StandardError)
                     ? $"msiexec exited with code {msiResult.ExitCode}."
                     : msiResult.StandardError.Trim();
-                _logger.LogError(LogCategory, $"[ERROR] Failed to extract 7-Zip MSI: {detail}");
+                _logger.LogError(LogCategory, $"Failed to extract 7-Zip MSI: {detail}");
                 return new ToolProvisioningResult
                 {
                     Succeeded = false,
@@ -320,7 +333,7 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
             if (string.IsNullOrWhiteSpace(extractedExe) || string.IsNullOrWhiteSpace(extractedDll))
             {
                 const string msg = "7z.exe or 7z.dll was not found inside the extracted MSI package.";
-                _logger.LogError(LogCategory, $"[ERROR] {msg}");
+                _logger.LogError(LogCategory, msg);
                 return new ToolProvisioningResult
                 {
                     Succeeded = false,
@@ -333,12 +346,16 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
                 };
             }
 
+            // Stage both binaries into ToolsDirectory first, then swap 7z.dll and 7z.exe into place atomically.
+            File.Copy(extractedDll, stagedDllPath, overwrite: true);
+            File.Copy(extractedExe, stagedExePath, overwrite: true);
+
             string finalExePath = Path.Combine(ToolsDirectory, "7z.exe");
             string finalDllPath = Path.Combine(ToolsDirectory, "7z.dll");
-            File.Copy(extractedExe, finalExePath, overwrite: true);
-            File.Copy(extractedDll, finalDllPath, overwrite: true);
+            File.Move(stagedDllPath, finalDllPath, overwrite: true);
+            File.Move(stagedExePath, finalExePath, overwrite: true);
 
-            _logger.LogInfo(LogCategory, $"[INFO] Extracted 7z.exe and 7z.dll (v{PinnedVersion}) to '{ToolsDirectory}'.");
+            _logger.LogInfo(LogCategory, $"Extracted 7z.exe and 7z.dll (v{PinnedVersion}) to '{ToolsDirectory}'.");
             return new ToolProvisioningResult
             {
                 Succeeded = true,
@@ -392,7 +409,7 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
         }
         catch (Exception ex)
         {
-            _logger.LogError(LogCategory, $"[ERROR] 7-Zip provisioning failed: {ex.Message}");
+            _logger.LogError(LogCategory, $"7-Zip provisioning failed: {ex.Message}");
             return new ToolProvisioningResult
             {
                 Succeeded = false,
@@ -408,8 +425,45 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
             response?.Dispose();
             TryDeleteFileQuietly(partPath);
             TryDeleteFileQuietly(msiPath);
+            TryDeleteFileQuietly(stagedExePath);
+            TryDeleteFileQuietly(stagedDllPath);
             TryDeleteDirectoryQuietly(extractDir);
         }
+    }
+
+    private static string ValidateMsiPathArgument(string path, string paramName)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new ArgumentException("Path cannot be empty.", paramName);
+        }
+
+        string trimmed = path.Trim();
+        foreach (char c in trimmed)
+        {
+            if (c == '"' || char.IsControl(c))
+            {
+                throw new ArgumentException("Path contains forbidden quote or control characters.", paramName);
+            }
+        }
+
+        if (trimmed.Contains("..", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Path cannot contain parent traversal segments.", paramName);
+        }
+
+        if (!Path.IsPathRooted(trimmed))
+        {
+            throw new ArgumentException("Path must be absolute.", paramName);
+        }
+
+        string fullPath = Path.GetFullPath(trimmed).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrWhiteSpace(fullPath) || fullPath.EndsWith(':'))
+        {
+            throw new ArgumentException("Path cannot be a bare drive root.", paramName);
+        }
+
+        return fullPath;
     }
 
     private static string? FindFileRecursive(string rootDirectory, string fileName)

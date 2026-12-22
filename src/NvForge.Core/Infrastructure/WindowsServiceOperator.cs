@@ -179,6 +179,6 @@ public sealed partial class WindowsServiceOperator : IServiceOperator
     private static bool IsSafeServiceIdentifier(string? name) =>
         !string.IsNullOrWhiteSpace(name) && SafeServiceNameRegex().IsMatch(name);
 
-    [GeneratedRegex(@"^[A-Za-z0-9._-]+$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^[A-Za-z0-9._-]+$")]
     private static partial Regex SafeServiceNameRegex();
 }

@@ -20,7 +20,7 @@ public sealed record FileNameValidationResult(
 /// </summary>
 public static partial class NvidiaDownloadSecurityPolicy
 {
-    [GeneratedRegex(@"^[a-z]{2}\.download\.nvidia\.com$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"^[a-z]{2}\.download\.nvidia\.com$", RegexOptions.IgnoreCase)]
     private static partial Regex RegionalDownloadHostRegex();
 
     private static readonly HashSet<string> AllowedDownloadHostsSet = new(StringComparer.OrdinalIgnoreCase)
