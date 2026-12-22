@@ -1519,12 +1519,19 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
 
         if (_libraryHandle == nint.Zero)
         {
-            string sys32Path = Path.Combine(Environment.SystemDirectory, "nvapi64.dll");
-            if (!NativeLibrary.TryLoad(sys32Path, out _libraryHandle) &&
-                !NativeLibrary.TryLoad("nvapi64.dll", out _libraryHandle))
+            string systemDir = Environment.SystemDirectory;
+            if (string.IsNullOrWhiteSpace(systemDir) || !Path.IsPathRooted(systemDir))
             {
                 errorCode = "DllMissing";
-                errorMessage = "nvapi64.dll was not found on this system.";
+                errorMessage = "System32 directory could not be resolved for nvapi64.dll.";
+                return false;
+            }
+
+            string sys32Path = Path.Combine(systemDir, "nvapi64.dll");
+            if (!NativeLibrary.TryLoad(sys32Path, out _libraryHandle))
+            {
+                errorCode = "DllMissing";
+                errorMessage = "nvapi64.dll was not found in System32.";
                 return false;
             }
         }
@@ -1532,6 +1539,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         if (!NativeLibrary.TryGetExport(_libraryHandle, "nvapi_QueryInterface", out nint queryPtr) ||
             queryPtr == nint.Zero)
         {
+            ReleaseLibraryHandle();
             errorCode = "ExportMissing";
             errorMessage = "nvapi_QueryInterface export not found in nvapi64.dll.";
             return false;
@@ -1572,6 +1580,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
             _setSetting is null ||
             _restoreDefaultSetting is null)
         {
+            ReleaseLibraryHandle();
             errorCode = "InterfaceUnsupported";
             errorMessage = "Required NVAPI DRS entry points could not be resolved.";
             return false;
@@ -1582,6 +1591,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
             int initStatus = _initialize();
             if (initStatus != NvApiOk)
             {
+                ReleaseLibraryHandle();
                 errorCode = $"Init_{initStatus}";
                 errorMessage = $"NvAPI_Initialize returned {initStatus}.";
                 return false;
@@ -1594,9 +1604,19 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         }
         catch (Exception ex)
         {
+            ReleaseLibraryHandle();
             errorCode = "InitException";
             errorMessage = ex.Message;
             return false;
+        }
+    }
+
+    private void ReleaseLibraryHandle()
+    {
+        if (_libraryHandle != nint.Zero)
+        {
+            NativeLibrary.Free(_libraryHandle);
+            _libraryHandle = nint.Zero;
         }
     }
 

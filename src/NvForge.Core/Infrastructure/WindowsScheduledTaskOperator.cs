@@ -1,4 +1,5 @@
 using System.Management;
+using System.Text.RegularExpressions;
 using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
@@ -6,7 +7,7 @@ namespace NvForge.Core.Infrastructure;
 /// <summary>
 /// Enumerates Windows scheduled tasks via language-independent WMI/filesystem inspection and deletes verified tasks via schtasks.exe.
 /// </summary>
-public sealed class WindowsScheduledTaskOperator : IScheduledTaskOperator
+public sealed partial class WindowsScheduledTaskOperator : IScheduledTaskOperator
 {
     private readonly ISystemCommandRunner _commandRunner;
     private readonly IEnvironmentPathProvider _env;
@@ -24,19 +25,48 @@ public sealed class WindowsScheduledTaskOperator : IScheduledTaskOperator
         return Task.Run(() => EnumerateInternal(cancellationToken), cancellationToken);
     }
 
+    public static bool IsSafeTaskPath(string? taskPath)
+    {
+        if (string.IsNullOrWhiteSpace(taskPath) ||
+            taskPath.Length != taskPath.Trim().Length)
+        {
+            return false;
+        }
+
+        if (!taskPath.StartsWith('\\') ||
+            taskPath.Contains("..", StringComparison.Ordinal) ||
+            taskPath.Contains('*', StringComparison.Ordinal) ||
+            taskPath.Contains('?', StringComparison.Ordinal) ||
+            taskPath.Contains('/', StringComparison.Ordinal) ||
+            taskPath.Contains(@"\\", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (char c in taskPath)
+        {
+            if (char.IsControl(c))
+            {
+                return false;
+            }
+        }
+
+        return SafeTaskPathRegex().IsMatch(taskPath);
+    }
+
     public async Task<bool> SetTaskEnabledAsync(
         string taskPath,
         bool enabled,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(taskPath))
+        if (!IsSafeTaskPath(taskPath))
         {
             return false;
         }
 
         string toggleFlag = enabled ? "/ENABLE" : "/DISABLE";
         CommandExecutionResult result = await _commandRunner.RunAsync(
-            "schtasks.exe",
+            WindowsSystemPaths.SchTasks,
             ["/Change", "/TN", taskPath, toggleFlag],
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -45,18 +75,21 @@ public sealed class WindowsScheduledTaskOperator : IScheduledTaskOperator
 
     public async Task<bool> DeleteTaskAsync(string taskPath, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(taskPath))
+        if (!IsSafeTaskPath(taskPath))
         {
             return false;
         }
 
         CommandExecutionResult result = await _commandRunner.RunAsync(
-            "schtasks.exe",
+            WindowsSystemPaths.SchTasks,
             ["/Delete", "/TN", taskPath, "/F"],
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return result.IsSuccess;
     }
+
+    [GeneratedRegex(@"\A\\(?:[A-Za-z0-9._ {}\-]+\\)*[A-Za-z0-9._ {}\-]+\z", RegexOptions.CultureInvariant | RegexOptions.Compiled)]
+    private static partial Regex SafeTaskPathRegex();
 
     private IReadOnlyList<ScheduledTaskEntry> EnumerateInternal(CancellationToken cancellationToken)
     {

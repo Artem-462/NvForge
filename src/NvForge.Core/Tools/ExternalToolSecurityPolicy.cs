@@ -1,4 +1,5 @@
 using System.Net;
+using NvForge.Core.Infrastructure;
 
 namespace NvForge.Core.Tools;
 
@@ -59,25 +60,80 @@ public static class ExternalToolSecurityPolicy
                    uri.AbsolutePath.StartsWith(PresentMonApiPathPrefix, StringComparison.OrdinalIgnoreCase),
             "PresentMon metadata API");
 
+    public static ToolSecurityValidationResult ValidatePresentMonApiRedirect(Uri currentUri, Uri? locationHeader) =>
+        ValidateRedirect(currentUri, locationHeader, ValidatePresentMonApiUrl);
+
     public static ToolSecurityValidationResult ValidatePresentMonDownloadUrl(string? url) =>
         ValidateUrl(
             url,
+            IsPresentMonGitHubUri,
+            "PresentMon asset download");
+
+    public static ToolSecurityValidationResult ValidatePresentMonRedirect(Uri currentUri, Uri? locationHeader)
+    {
+        ArgumentNullException.ThrowIfNull(currentUri);
+
+        if (locationHeader is null)
+        {
+            return new ToolSecurityValidationResult(false, FailureReason: "Redirect Location header is missing.");
+        }
+
+        Uri resolved;
+        try
+        {
+            resolved = locationHeader.IsAbsoluteUri
+                ? locationHeader
+                : new Uri(currentUri, locationHeader);
+        }
+        catch (UriFormatException ex)
+        {
+            return new ToolSecurityValidationResult(false, FailureReason: $"Malformed redirect target: {ex.Message}");
+        }
+
+        // CDN asset hosts are only permitted on redirect hops originating from github.com/GameTechDev/PresentMon/.
+        bool originIsGitHubRepo = ValidatePresentMonDownloadUrl(currentUri.AbsoluteUri).IsValid;
+        return ValidateUrl(
+            resolved.AbsoluteUri,
             uri =>
             {
-                if (AllowedPresentMonAssetCdnHosts.Contains(uri.Host) &&
-                    AllowedPresentMonAssetCdnHosts.Contains(uri.IdnHost))
+                if (IsPresentMonGitHubUri(uri))
                 {
                     return true;
                 }
 
-                return string.Equals(uri.Host, PresentMonGitHubHost, StringComparison.OrdinalIgnoreCase) &&
-                       string.Equals(uri.IdnHost, PresentMonGitHubHost, StringComparison.OrdinalIgnoreCase) &&
-                       uri.AbsolutePath.StartsWith(PresentMonGitHubPathPrefix, StringComparison.OrdinalIgnoreCase);
+                return originIsGitHubRepo && IsPresentMonCdnUri(uri);
             },
-            "PresentMon asset download");
+            "PresentMon asset redirect");
+    }
 
-    public static ToolSecurityValidationResult ValidatePresentMonRedirect(Uri currentUri, Uri? locationHeader) =>
-        ValidateRedirect(currentUri, locationHeader, ValidatePresentMonDownloadUrl);
+    public static ToolSecurityValidationResult ValidatePresentMonFinalUri(
+        Uri initialUri,
+        Uri effectiveUri,
+        bool followedRedirect)
+    {
+        ArgumentNullException.ThrowIfNull(initialUri);
+        ArgumentNullException.ThrowIfNull(effectiveUri);
+
+        if (!followedRedirect)
+        {
+            return ValidatePresentMonDownloadUrl(effectiveUri.AbsoluteUri);
+        }
+
+        bool originIsGitHubRepo = ValidatePresentMonDownloadUrl(initialUri.AbsoluteUri).IsValid;
+        return ValidateUrl(
+            effectiveUri.AbsoluteUri,
+            uri => IsPresentMonGitHubUri(uri) || (originIsGitHubRepo && IsPresentMonCdnUri(uri)),
+            "PresentMon effective download");
+    }
+
+    private static bool IsPresentMonGitHubUri(Uri uri) =>
+        string.Equals(uri.Host, PresentMonGitHubHost, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(uri.IdnHost, PresentMonGitHubHost, StringComparison.OrdinalIgnoreCase) &&
+        uri.AbsolutePath.StartsWith(PresentMonGitHubPathPrefix, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsPresentMonCdnUri(Uri uri) =>
+        AllowedPresentMonAssetCdnHosts.Contains(uri.Host) &&
+        AllowedPresentMonAssetCdnHosts.Contains(uri.IdnHost);
 
     public static ToolFileNameValidationResult ValidateSafeFileName(string? fileName, string requiredExtension)
     {
@@ -126,8 +182,13 @@ public static class ExternalToolSecurityPolicy
             }
         }
 
+        int firstDot = fileName.IndexOf('.');
+        string firstSegment = (firstDot >= 0 ? fileName[..firstDot] : fileName).TrimEnd();
         string baseName = Path.GetFileNameWithoutExtension(fileName);
-        if (string.IsNullOrWhiteSpace(baseName) || ReservedWindowsDeviceNames.Contains(baseName))
+        if (string.IsNullOrWhiteSpace(firstSegment) ||
+            string.IsNullOrWhiteSpace(baseName) ||
+            ReservedWindowsDeviceNames.Contains(firstSegment) ||
+            ReservedWindowsDeviceNames.Contains(baseName))
         {
             return new ToolFileNameValidationResult(false, FailureReason: "Filename uses a reserved Windows device name.");
         }
@@ -206,8 +267,7 @@ public static class ExternalToolSecurityPolicy
             }
         }
 
-        if (url.Contains("..", StringComparison.Ordinal) ||
-            Uri.UnescapeDataString(url).Contains("..", StringComparison.Ordinal))
+        if (SafeHttpHelper.ContainsPathTraversal(url, forbidBackslash: true))
         {
             return new ToolSecurityValidationResult(false, FailureReason: $"Path traversal rejected in {urlKind} URL.");
         }
@@ -237,9 +297,7 @@ public static class ExternalToolSecurityPolicy
             return new ToolSecurityValidationResult(false, FailureReason: $"Non-standard port {uri.Port} rejected for {urlKind} URL.");
         }
 
-        string unescapedPath = Uri.UnescapeDataString(uri.AbsolutePath);
-        if (uri.AbsolutePath.Contains("..", StringComparison.Ordinal) ||
-            unescapedPath.Contains("..", StringComparison.Ordinal))
+        if (SafeHttpHelper.ContainsPathTraversal(uri.AbsolutePath, forbidBackslash: true))
         {
             return new ToolSecurityValidationResult(false, FailureReason: $"Path traversal rejected in {urlKind} URL.");
         }

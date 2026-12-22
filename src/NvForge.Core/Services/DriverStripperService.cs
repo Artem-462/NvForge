@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 using NvForge.Core.Abstractions;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 
@@ -8,10 +11,12 @@ namespace NvForge.Core.Services;
 
 /// <summary>
 /// Inspects official NVIDIA driver installers via 7-Zip, strips bloat/telemetry modules,
-/// and safely sanitizes setup.cfg XML so the signed setup.exe installs cleanly.
+/// and sanitizes setup.cfg XML before launching the signed setup.exe.
 /// </summary>
-public sealed class DriverStripperService
+public sealed partial class DriverStripperService
 {
+    public const long MaxSetupCfgBytes = 2 * 1024 * 1024;
+
     public static IReadOnlyList<string> MandatoryDirectories { get; } =
     [
         "Display.Driver",
@@ -71,28 +76,121 @@ public sealed class DriverStripperService
             "${{PrivacyPolicyFile}}"
         };
 
+    private static readonly HashSet<string> AllowedSevenZipFileNames =
+        new(StringComparer.OrdinalIgnoreCase) { "7z.exe", "7za.exe" };
+
+    private static readonly char[] ForbiddenPathChars =
+        ['&', '|', ';', '<', '>', '`', '$', '"', '\'', '\r', '\n', '\0'];
+
     private readonly ISystemCommandRunner _commandRunner;
     private readonly IFileSystemOperator _fileSystem;
     private readonly IEnvironmentPathProvider _env;
     private readonly IDiagnosticLogger _logger;
+    private readonly IAuthenticodeVerifier _authenticodeVerifier;
 
     public DriverStripperService(
         ISystemCommandRunner commandRunner,
         IFileSystemOperator fileSystem,
         IEnvironmentPathProvider env,
-        IDiagnosticLogger logger)
+        IDiagnosticLogger logger,
+        IAuthenticodeVerifier? authenticodeVerifier = null)
     {
         _commandRunner = commandRunner ?? throw new ArgumentNullException(nameof(commandRunner));
         _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
         _env = env ?? throw new ArgumentNullException(nameof(env));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _authenticodeVerifier = authenticodeVerifier ?? new WindowsAuthenticodeVerifier();
+    }
+
+    public static (bool IsValid, string? ErrorMessage) ValidateSevenZipPath(
+        string? sevenZipPath,
+        Func<string, bool>? fileExists = null)
+    {
+        if (string.IsNullOrWhiteSpace(sevenZipPath))
+        {
+            return (false, "7-Zip executable path is empty.");
+        }
+
+        string trimmed = sevenZipPath.Trim();
+        if (trimmed.IndexOfAny(ForbiddenPathChars) >= 0)
+        {
+            return (false, "7-Zip executable path contains forbidden characters.");
+        }
+
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
+            trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            return (false, "UNC paths are not allowed for 7-Zip executable.");
+        }
+
+        if (trimmed.Length < 3 ||
+            !char.IsAsciiLetter(trimmed[0]) ||
+            trimmed[1] != ':' ||
+            (trimmed[2] != '\\' && trimmed[2] != '/'))
+        {
+            return (false, "7-Zip executable path must be a local absolute drive path.");
+        }
+
+        if (trimmed.Contains("..", StringComparison.Ordinal))
+        {
+            return (false, "7-Zip executable path cannot contain '..' segments.");
+        }
+
+        string fileName = Path.GetFileName(trimmed);
+        if (!AllowedSevenZipFileNames.Contains(fileName))
+        {
+            return (false, $"Unexpected 7-Zip filename '{fileName}' (allowed: 7z.exe, 7za.exe).");
+        }
+
+        Func<string, bool> existsCheck = fileExists ?? File.Exists;
+        if (!existsCheck(trimmed))
+        {
+            return (false, $"7-Zip executable not found at '{trimmed}'.");
+        }
+
+        return (true, null);
+    }
+
+    public static bool IsSafeModuleName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) ||
+            name.Contains("..", StringComparison.Ordinal) ||
+            name.Contains('\\', StringComparison.Ordinal) ||
+            name.Contains('/', StringComparison.Ordinal) ||
+            name.Contains(':', StringComparison.Ordinal) ||
+            name.StartsWith('-') ||
+            name.StartsWith('@'))
+        {
+            return false;
+        }
+
+        return SafeModuleNameRegex().IsMatch(name);
+    }
+
+    public AuthenticodeVerificationResult VerifySetupExecutableSignature(string setupExePath)
+    {
+        if (string.IsNullOrWhiteSpace(setupExePath) || !_fileSystem.FileExists(setupExePath))
+        {
+            return new AuthenticodeVerificationResult(false, string.Empty, -1, "setup.exe was not found.");
+        }
+
+        if (_fileSystem.IsReparsePoint(setupExePath))
+        {
+            return new AuthenticodeVerificationResult(false, string.Empty, -1, "setup.exe is a reparse point.");
+        }
+
+        return _authenticodeVerifier.VerifySignature(setupExePath, TrustedAuthenticodePublishers.NvidiaCorporation);
     }
 
     public string? DetectSevenZipPath(string? savedPath = null)
     {
-        if (!string.IsNullOrWhiteSpace(savedPath) && _fileSystem.FileExists(savedPath.Trim()))
+        if (!string.IsNullOrWhiteSpace(savedPath))
         {
-            return savedPath.Trim();
+            (bool validSaved, _) = ValidateSevenZipPath(savedPath, _fileSystem.FileExists);
+            if (validSaved)
+            {
+                return savedPath.Trim();
+            }
         }
 
         var candidates = new List<string>
@@ -121,7 +219,8 @@ public sealed class DriverStripperService
 
         foreach (string candidate in candidates)
         {
-            if (_fileSystem.FileExists(candidate))
+            (bool valid, _) = ValidateSevenZipPath(candidate, _fileSystem.FileExists);
+            if (valid)
             {
                 return candidate;
             }
@@ -220,13 +319,27 @@ public sealed class DriverStripperService
         ArgumentNullException.ThrowIfNull(rawXml);
         ArgumentNullException.ThrowIfNull(keptModuleNames);
 
+        if (rawXml.Length > MaxSetupCfgBytes)
+        {
+            throw new InvalidDataException($"setup.cfg exceeds maximum allowed size ({MaxSetupCfgBytes} bytes).");
+        }
+
         var effectiveKept = new HashSet<string>(keptModuleNames, StringComparer.OrdinalIgnoreCase);
         foreach (string mandatory in MandatoryDirectories)
         {
             effectiveKept.Add(mandatory);
         }
 
-        XDocument doc = XDocument.Parse(rawXml, LoadOptions.PreserveWhitespace);
+        var xmlSettings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersFromEntities = 0,
+            MaxCharactersInDocument = MaxSetupCfgBytes
+        };
+        using var stringReader = new StringReader(rawXml);
+        using var xmlReader = XmlReader.Create(stringReader, xmlSettings);
+        XDocument doc = XDocument.Load(xmlReader, LoadOptions.PreserveWhitespace);
         var removedEntries = new List<string>();
 
         List<XElement> fileElements = doc.Descendants("file").ToList();
@@ -302,8 +415,10 @@ public sealed class DriverStripperService
                 "NVIDIA installer executable was not found.");
         }
 
-        if (string.IsNullOrWhiteSpace(sevenZipPath) || !_fileSystem.FileExists(sevenZipPath))
+        (bool sevenZipValid, string? sevenZipError) = ValidateSevenZipPath(sevenZipPath, _fileSystem.FileExists);
+        if (!sevenZipValid)
         {
+            _logger.LogError("DriverStripper", $"[SECURITY] Rejected 7-Zip executable path '{sevenZipPath}': {sevenZipError}");
             return new DriverInstallerInspectionResult(
                 false,
                 installerExePath,
@@ -311,14 +426,15 @@ public sealed class DriverStripperService
                 Array.Empty<DriverStripperComponent>(),
                 Array.Empty<string>(),
                 null,
-                "7-Zip executable (7z.exe / 7za.exe) was not found.");
+                sevenZipError ?? "Invalid 7-Zip executable path.");
         }
 
-        _logger.LogInfo("DriverStripper", $"Inspecting installer archive '{installerExePath}' via '{sevenZipPath}' (read-only)...");
+        string normalizedSevenZipPath = sevenZipPath.Trim();
+        _logger.LogInfo("DriverStripper", $"Inspecting installer archive '{installerExePath}' via '{normalizedSevenZipPath}' (read-only)...");
 
         CommandExecutionResult listResult = await _commandRunner.RunAsync(
-            sevenZipPath,
-            ["l", "-slt", installerExePath],
+            normalizedSevenZipPath,
+            ["l", "-slt", "--", installerExePath],
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (!listResult.IsSuccess)
@@ -331,40 +447,67 @@ public sealed class DriverStripperService
             return new DriverInstallerInspectionResult(
                 false,
                 installerExePath,
-                sevenZipPath,
+                normalizedSevenZipPath,
                 Array.Empty<DriverStripperComponent>(),
                 Array.Empty<string>(),
                 null,
                 $"7-Zip listing failed (exit {listResult.ExitCode}).");
         }
 
-        (List<string> topDirs, List<string> rootFiles) = ParseSevenZipSltOutput(listResult.StandardOutput);
-        IReadOnlyList<DriverStripperComponent> components = ClassifyComponents(topDirs, rootFiles);
+        SevenZipSltParseResult parsed = ParseSevenZipSltOutput(listResult.StandardOutput);
+        if (!parsed.IsValid)
+        {
+            _logger.LogError("DriverStripper", $"[SECURITY] Aborted archive inspection: {parsed.SecurityViolation}");
+            return new DriverInstallerInspectionResult(
+                false,
+                installerExePath,
+                normalizedSevenZipPath,
+                Array.Empty<DriverStripperComponent>(),
+                Array.Empty<string>(),
+                null,
+                parsed.SecurityViolation ?? "Archive failed security validation.");
+        }
+
+        IReadOnlyList<DriverStripperComponent> components = ClassifyComponents(parsed.TopLevelDirectories, parsed.RootFiles);
 
         string? rawSetupCfgXml = null;
-        if (rootFiles.Any(f => string.Equals(f, "setup.cfg", StringComparison.OrdinalIgnoreCase)))
+        if (parsed.RootFiles.Any(f => string.Equals(f, "setup.cfg", StringComparison.OrdinalIgnoreCase)))
         {
             CommandExecutionResult cfgResult = await _commandRunner.RunAsync(
-                sevenZipPath,
-                ["x", "-so", installerExePath, "setup.cfg"],
+                normalizedSevenZipPath,
+                ["x", "-so", "--", installerExePath, "setup.cfg"],
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (cfgResult.IsSuccess && !string.IsNullOrWhiteSpace(cfgResult.StandardOutput))
             {
+                if (cfgResult.StandardOutput.Length > MaxSetupCfgBytes)
+                {
+                    string sizeMsg = $"Archive setup.cfg exceeds maximum allowed size ({MaxSetupCfgBytes} bytes).";
+                    _logger.LogError("DriverStripper", $"[SECURITY] {sizeMsg}");
+                    return new DriverInstallerInspectionResult(
+                        false,
+                        installerExePath,
+                        normalizedSevenZipPath,
+                        Array.Empty<DriverStripperComponent>(),
+                        Array.Empty<string>(),
+                        null,
+                        sizeMsg);
+                }
+
                 rawSetupCfgXml = cfgResult.StandardOutput;
             }
         }
 
         _logger.LogInfo(
             "DriverStripper",
-            $"Inspection complete: {topDirs.Count} module folder(s), {rootFiles.Count} root file(s).");
+            $"Inspection complete: {parsed.TopLevelDirectories.Count} module folder(s), {parsed.RootFiles.Count} root file(s).");
 
         return new DriverInstallerInspectionResult(
             true,
             installerExePath,
-            sevenZipPath,
+            normalizedSevenZipPath,
             components,
-            rootFiles,
+            parsed.RootFiles,
             rawSetupCfgXml);
     }
 
@@ -375,7 +518,8 @@ public sealed class DriverStripperService
         ArgumentNullException.ThrowIfNull(request);
 
         string timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
-        string outputDir = Path.Combine(_env.TempDirectory, $"NvForge_CleanInstall_{timestamp}");
+        string randomSuffix = Guid.NewGuid().ToString("N")[..12];
+        string outputDir = Path.Combine(_env.TempDirectory, $"NvForge_CleanInstall_{timestamp}_{randomSuffix}");
         string setupExePath = Path.Combine(outputDir, "setup.exe");
 
         var keptModules = new HashSet<string>(MandatoryDirectories, StringComparer.OrdinalIgnoreCase);
@@ -425,9 +569,9 @@ public sealed class DriverStripperService
                 removedCfgEntries);
         }
 
-        if (!_fileSystem.FileExists(request.InstallerExePath) || !_fileSystem.FileExists(request.SevenZipPath))
+        if (!_fileSystem.FileExists(request.InstallerExePath))
         {
-            const string msg = "Installer executable or 7-Zip binary does not exist.";
+            const string msg = "Installer executable does not exist.";
             _logger.LogError("DriverStripper", $"[ERROR] {msg}");
             return new DriverStripperBuildResult(
                 false,
@@ -441,13 +585,122 @@ public sealed class DriverStripperService
                 msg);
         }
 
+        (bool sevenZipValid, string? sevenZipError) = ValidateSevenZipPath(request.SevenZipPath, _fileSystem.FileExists);
+        if (!sevenZipValid)
+        {
+            _logger.LogError("DriverStripper", $"[SECURITY] Rejected 7-Zip executable path '{request.SevenZipPath}': {sevenZipError}");
+            return new DriverStripperBuildResult(
+                false,
+                WasDryRun: false,
+                outputDir,
+                setupExePath,
+                keptModules.ToList(),
+                strippedModules,
+                sanitizedPreview,
+                removedCfgEntries,
+                sevenZipError ?? "Invalid 7-Zip executable path.");
+        }
+
+        foreach (string moduleName in keptModules)
+        {
+            if (!IsSafeModuleName(moduleName))
+            {
+                string msg = $"Unsafe module name rejected: '{moduleName}'.";
+                _logger.LogError("DriverStripper", $"[SECURITY] {msg}");
+                return new DriverStripperBuildResult(
+                    false,
+                    WasDryRun: false,
+                    outputDir,
+                    setupExePath,
+                    keptModules.ToList(),
+                    strippedModules,
+                    sanitizedPreview,
+                    removedCfgEntries,
+                    msg);
+            }
+        }
+
+        foreach (string rootFile in rootFilesToExtract)
+        {
+            if (!IsSafeModuleName(rootFile))
+            {
+                string msg = $"Unsafe root file name rejected: '{rootFile}'.";
+                _logger.LogError("DriverStripper", $"[SECURITY] {msg}");
+                return new DriverStripperBuildResult(
+                    false,
+                    WasDryRun: false,
+                    outputDir,
+                    setupExePath,
+                    keptModules.ToList(),
+                    strippedModules,
+                    sanitizedPreview,
+                    removedCfgEntries,
+                    msg);
+            }
+        }
+
+        string normalizedSevenZipPath = request.SevenZipPath.Trim();
+
+        // Re-verify archive entries before extraction so Zip Slip or symlinks cannot be extracted.
+        CommandExecutionResult preListResult = await _commandRunner.RunAsync(
+            normalizedSevenZipPath,
+            ["l", "-slt", "--", request.InstallerExePath],
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        if (!preListResult.IsSuccess)
+        {
+            _logger.LogError("DriverStripper", $"Pre-extraction 7-Zip listing failed (exit {preListResult.ExitCode}).");
+            return new DriverStripperBuildResult(
+                false,
+                WasDryRun: false,
+                outputDir,
+                setupExePath,
+                keptModules.ToList(),
+                strippedModules,
+                sanitizedPreview,
+                removedCfgEntries,
+                $"7-Zip pre-extraction listing failed (exit {preListResult.ExitCode}).");
+        }
+
+        SevenZipSltParseResult preListParsed = ParseSevenZipSltOutput(preListResult.StandardOutput);
+        if (!preListParsed.IsValid)
+        {
+            _logger.LogError("DriverStripper", $"[SECURITY] Aborted extraction: {preListParsed.SecurityViolation}");
+            return new DriverStripperBuildResult(
+                false,
+                WasDryRun: false,
+                outputDir,
+                setupExePath,
+                keptModules.ToList(),
+                strippedModules,
+                sanitizedPreview,
+                removedCfgEntries,
+                preListParsed.SecurityViolation ?? "Archive failed security validation.");
+        }
+
         _fileSystem.CreateDirectory(outputDir);
+        if (_fileSystem.IsReparsePoint(outputDir))
+        {
+            const string msg = "Output directory is a reparse point; aborting extraction.";
+            _logger.LogError("DriverStripper", $"[SECURITY] {msg}");
+            return new DriverStripperBuildResult(
+                false,
+                WasDryRun: false,
+                outputDir,
+                setupExePath,
+                keptModules.ToList(),
+                strippedModules,
+                sanitizedPreview,
+                removedCfgEntries,
+                msg);
+        }
 
         var extractArgs = new List<string>
         {
             "x",
             "-y",
             $"-o{outputDir}",
+            "--",
             request.InstallerExePath
         };
         extractArgs.AddRange(rootFilesToExtract);
@@ -456,7 +709,7 @@ public sealed class DriverStripperService
         _logger.LogInfo("DriverStripper", $"Extracting clean NVIDIA components to '{outputDir}'...");
 
         CommandExecutionResult extractResult = await _commandRunner.RunAsync(
-            request.SevenZipPath,
+            normalizedSevenZipPath,
             extractArgs,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -481,12 +734,85 @@ public sealed class DriverStripperService
         string setupCfgPath = Path.Combine(outputDir, "setup.cfg");
         if (_fileSystem.FileExists(setupCfgPath))
         {
+            if (_fileSystem.IsReparsePoint(setupCfgPath))
+            {
+                const string msg = "Extracted setup.cfg is a reparse point; aborting XML read/write.";
+                _logger.LogError("DriverStripper", $"[SECURITY] {msg}");
+                return new DriverStripperBuildResult(
+                    false,
+                    WasDryRun: false,
+                    outputDir,
+                    setupExePath,
+                    keptModules.ToList(),
+                    strippedModules,
+                    sanitizedPreview,
+                    removedCfgEntries,
+                    msg);
+            }
+
+            long? cfgLength = _fileSystem.TryGetFileLength(setupCfgPath);
+            if (!cfgLength.HasValue || cfgLength.Value > MaxSetupCfgBytes)
+            {
+                string msg = cfgLength.HasValue
+                    ? $"Extracted setup.cfg size ({cfgLength.Value} bytes) exceeds maximum allowed ({MaxSetupCfgBytes} bytes)."
+                    : "Unable to verify extracted setup.cfg size.";
+                _logger.LogError("DriverStripper", $"[SECURITY] {msg}");
+                return new DriverStripperBuildResult(
+                    false,
+                    WasDryRun: false,
+                    outputDir,
+                    setupExePath,
+                    keptModules.ToList(),
+                    strippedModules,
+                    sanitizedPreview,
+                    removedCfgEntries,
+                    msg);
+            }
+
             string extractedCfg = _fileSystem.ReadAllText(setupCfgPath);
             SetupCfgSanitizationResult sanitized = SanitizeSetupCfgXml(extractedCfg, keptModules);
             sanitizedPreview = sanitized.SanitizedXml;
             removedCfgEntries = sanitized.RemovedEntries;
+
+            if (_fileSystem.IsReparsePoint(setupCfgPath))
+            {
+                const string msg = "Extracted setup.cfg became a reparse point before XML write.";
+                _logger.LogError("DriverStripper", $"[SECURITY] {msg}");
+                return new DriverStripperBuildResult(
+                    false,
+                    WasDryRun: false,
+                    outputDir,
+                    setupExePath,
+                    keptModules.ToList(),
+                    strippedModules,
+                    sanitizedPreview,
+                    removedCfgEntries,
+                    msg);
+            }
+
             _fileSystem.WriteAllText(setupCfgPath, sanitized.SanitizedXml);
             _logger.LogInfo("DriverStripper", $"[OK] Sanitized setup.cfg ({removedCfgEntries.Count} entry(ies) removed).");
+        }
+
+        if (_fileSystem.FileExists(setupExePath))
+        {
+            AuthenticodeVerificationResult sigCheck = VerifySetupExecutableSignature(setupExePath);
+            if (!sigCheck.IsValid)
+            {
+                _ = _fileSystem.TryDeleteFile(setupExePath, out _, out _);
+                string msg = $"Extracted setup.exe failed Authenticode verification: {sigCheck.FailureReason}";
+                _logger.LogError("DriverStripper", $"[SECURITY] {msg}");
+                return new DriverStripperBuildResult(
+                    false,
+                    WasDryRun: false,
+                    outputDir,
+                    setupExePath,
+                    keptModules.ToList(),
+                    strippedModules,
+                    sanitizedPreview,
+                    removedCfgEntries,
+                    msg);
+            }
         }
 
         _logger.LogInfo("DriverStripper", $"[OK] Clean driver package ready at '{outputDir}'.");
@@ -502,27 +828,77 @@ public sealed class DriverStripperService
             removedCfgEntries);
     }
 
-    public static (List<string> TopLevelDirectories, List<string> RootFiles) ParseSevenZipSltOutput(string output)
+    public sealed record SevenZipSltParseResult(
+        bool IsValid,
+        List<string> TopLevelDirectories,
+        List<string> RootFiles,
+        string? SecurityViolation = null);
+
+    public static SevenZipSltParseResult ParseSevenZipSltOutput(string output)
     {
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var rootFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         if (string.IsNullOrWhiteSpace(output))
         {
-            return (new List<string>(), new List<string>());
+            return new SevenZipSltParseResult(true, new List<string>(), new List<string>());
+        }
+
+        string[] lines = output.Split(["\r\n", "\n"], StringSplitOptions.None);
+        // Real `7z l -slt` prints archive header metadata (including Path = C:\...\installer.exe)
+        // before a "----------" separator line; skip header lines when that separator is present.
+        int startIndex = 0;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (lines[i].Trim() == "----------")
+            {
+                startIndex = i + 1;
+                break;
+            }
         }
 
         string? currentPath = null;
         bool currentIsDir = false;
+        string? violation = null;
 
         void CommitEntry()
         {
-            if (string.IsNullOrWhiteSpace(currentPath))
+            if (violation is not null || string.IsNullOrWhiteSpace(currentPath))
             {
                 return;
             }
 
-            string normalized = currentPath.Trim().Replace('/', '\\').TrimStart('\\');
+            string rawPath = currentPath.Trim();
+            foreach (char c in rawPath)
+            {
+                if (char.IsControl(c))
+                {
+                    violation = $"Archive entry contains control character: '{rawPath}'.";
+                    return;
+                }
+            }
+
+            if (rawPath.StartsWith('\\') || rawPath.StartsWith('/'))
+            {
+                violation = $"Archive entry uses a rooted path: '{rawPath}'.";
+                return;
+            }
+
+            if (rawPath.Contains(':'))
+            {
+                violation = $"Archive entry contains a drive prefix or alternate stream separator: '{rawPath}'.";
+                return;
+            }
+
+            string normalized = rawPath.Replace('/', '\\');
+            string[] segments = normalized.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            if (rawPath.Contains("..", StringComparison.Ordinal) ||
+                segments.Any(s => s.Trim() == ".."))
+            {
+                violation = $"Archive entry contains path traversal ('..'): '{rawPath}'.";
+                return;
+            }
+
             int slashIndex = normalized.IndexOf('\\');
             if (slashIndex > 0)
             {
@@ -538,11 +914,17 @@ public sealed class DriverStripperService
             }
         }
 
-        foreach (string rawLine in output.Split(["\r\n", "\n"], StringSplitOptions.None))
+        for (int i = startIndex; i < lines.Length; i++)
         {
+            string rawLine = lines[i];
             if (string.IsNullOrWhiteSpace(rawLine))
             {
                 CommitEntry();
+                if (violation is not null)
+                {
+                    return new SevenZipSltParseResult(false, new List<string>(), new List<string>(), violation);
+                }
+
                 currentPath = null;
                 currentIsDir = false;
                 continue;
@@ -556,20 +938,114 @@ public sealed class DriverStripperService
             {
                 currentIsDir = true;
             }
+            else if (rawLine.StartsWith("Symbolic Link = ", StringComparison.Ordinal))
+            {
+                string target = rawLine["Symbolic Link = ".Length..].Trim();
+                if (!string.IsNullOrEmpty(target))
+                {
+                    return new SevenZipSltParseResult(
+                        false,
+                        new List<string>(),
+                        new List<string>(),
+                        $"Archive entry contains symbolic link target '{target}'.");
+                }
+            }
+            else if (rawLine.StartsWith("Hard Link = ", StringComparison.Ordinal))
+            {
+                string target = rawLine["Hard Link = ".Length..].Trim();
+                if (!string.IsNullOrEmpty(target))
+                {
+                    return new SevenZipSltParseResult(
+                        false,
+                        new List<string>(),
+                        new List<string>(),
+                        $"Archive entry contains hard link target '{target}'.");
+                }
+            }
             else if (rawLine.StartsWith("Attributes = ", StringComparison.Ordinal))
             {
-                string attrs = rawLine["Attributes = ".Length..];
+                string attrs = rawLine["Attributes = ".Length..].Trim();
+                if (HasReparseOrSymlinkAttribute(attrs))
+                {
+                    return new SevenZipSltParseResult(
+                        false,
+                        new List<string>(),
+                        new List<string>(),
+                        $"Archive entry has symlink/reparse attributes: '{attrs}'.");
+                }
+
                 if (attrs.Contains('D', StringComparison.Ordinal))
                 {
                     currentIsDir = true;
                 }
             }
+            else if (rawLine.StartsWith("Characteristics = ", StringComparison.Ordinal) ||
+                     rawLine.StartsWith("Type = ", StringComparison.Ordinal))
+            {
+                if (rawLine.Contains("Symbolic Link", StringComparison.OrdinalIgnoreCase) ||
+                    rawLine.Contains("Reparse", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new SevenZipSltParseResult(
+                        false,
+                        new List<string>(),
+                        new List<string>(),
+                        $"Archive entry has unsafe metadata: '{rawLine}'.");
+                }
+            }
         }
 
         CommitEntry();
+        if (violation is not null)
+        {
+            return new SevenZipSltParseResult(false, new List<string>(), new List<string>(), violation);
+        }
 
-        return (
+        return new SevenZipSltParseResult(
+            true,
             dirs.OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToList(),
             rootFiles.OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList());
     }
+
+    private static bool HasReparseOrSymlinkAttribute(string attrs)
+    {
+        if (string.IsNullOrEmpty(attrs))
+        {
+            return false;
+        }
+
+        if (attrs.Contains("Symbolic Link", StringComparison.OrdinalIgnoreCase) ||
+            attrs.Contains("Reparse", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // 7-Zip formats Windows+POSIX attributes as e.g. "DA _ drwxr-xr-x" or "L" / "DL".
+        string[] tokens = attrs.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        foreach (string token in tokens)
+        {
+            if (token == "_")
+            {
+                continue;
+            }
+
+            // POSIX mode token (10 chars starting with file type indicator).
+            if (token.Length == 10 && token[0] == 'l')
+            {
+                return true;
+            }
+
+            // Windows attribute flags token (supports both compact "DL" and dotted "D...L" forms).
+            if (token.Length <= 10 &&
+                token.All(c => char.IsAsciiLetterUpper(c) || c == '.') &&
+                token.Contains('L', StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._ -]{0,127}\z", RegexOptions.CultureInvariant | RegexOptions.Compiled)]
+    private static partial Regex SafeModuleNameRegex();
 }

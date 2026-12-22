@@ -1,8 +1,8 @@
 namespace NvForge.Core.Experimental.Tuning;
 
 /// <summary>
-/// Unbypassable power limit clamping, curve normalization, thermal safety floors,
-/// hysteresis evaluation, and safe preset definitions.
+/// Power limit clamping, curve normalization, thermal safety floors,
+/// hysteresis evaluation, and preset definitions.
 /// </summary>
 public static class FanCurveSafetyPolicy
 {
@@ -22,7 +22,7 @@ public static class FanCurveSafetyPolicy
 
     public const int DefaultEmergencyTempC = 83;
     public const int EmergencyShutdownMarginC = 10;
-    public const int EmergencyBoundMinC = 80;
+    public const int EmergencyBoundMinC = 70;
     public const int EmergencyBoundMaxC = 90;
 
     public const int DefaultHysteresisC = 3;
@@ -32,7 +32,7 @@ public static class FanCurveSafetyPolicy
 
     /// <summary>
     /// Computes the effective emergency thermal override threshold using the safer (lower)
-    /// value between 83 C and (shutdown threshold - 10 C) clamped to [80, 90] C.
+    /// value between 83 C and (shutdown threshold - 10 C) clamped to [70, 90] C.
     /// </summary>
     public static int ComputeEmergencyTemperatureC(uint? shutdownThresholdC)
     {
@@ -41,12 +41,12 @@ public static class FanCurveSafetyPolicy
             return DefaultEmergencyTempC;
         }
 
-        int derived = Math.Clamp(
-            (int)shutdownThresholdC.Value - EmergencyShutdownMarginC,
+        long derived = Math.Clamp(
+            (long)shutdownThresholdC.Value - EmergencyShutdownMarginC,
             EmergencyBoundMinC,
             EmergencyBoundMaxC);
 
-        return Math.Min(DefaultEmergencyTempC, derived);
+        return Math.Min(DefaultEmergencyTempC, (int)derived);
     }
 
     /// <summary>
@@ -70,9 +70,10 @@ public static class FanCurveSafetyPolicy
             return false;
         }
 
-        double rawMw = Math.Clamp(targetWatts, 0.0, 5000.0) * 1000.0;
-        uint requestedMw = (uint)Math.Round(rawMw, MidpointRounding.AwayFromZero);
-        clampedMilliwatts = Math.Clamp(requestedMw, minLimitMw.Value, maxLimitMw.Value);
+        double rawMw = targetWatts * 1000.0;
+        double clampedDoubleMw = Math.Clamp(rawMw, minLimitMw.Value, maxLimitMw.Value);
+        long roundedMw = (long)Math.Round(clampedDoubleMw, MidpointRounding.AwayFromZero);
+        clampedMilliwatts = (uint)Math.Clamp(roundedMw, minLimitMw.Value, maxLimitMw.Value);
         return true;
     }
 
@@ -101,25 +102,31 @@ public static class FanCurveSafetyPolicy
             }
         }
 
-        List<FanCurvePoint> sorted = points
+        List<FanCurvePoint> deduped = points
+            .GroupBy(p => p.TemperatureC)
+            .Select(g => new FanCurvePoint(g.Key, g.Max(p => p.FanSpeedPercent)))
             .OrderBy(p => p.TemperatureC)
-            .ThenBy(p => p.FanSpeedPercent)
             .ToList();
 
-        var normalized = new List<FanCurvePoint>(sorted.Count);
-        int runningMinFan = MinFanPercent;
-        for (int i = 0; i < sorted.Count; i++)
+        if (deduped.Count < MinPoints)
         {
-            int effectiveFan = Math.Max(sorted[i].FanSpeedPercent, runningMinFan);
+            return new FanCurveValidationResult(false, "Tuning_ErrorCurvePointCount", []);
+        }
+
+        var normalized = new List<FanCurvePoint>(deduped.Count);
+        int runningMinFan = MinFanPercent;
+        for (int i = 0; i < deduped.Count; i++)
+        {
+            int effectiveFan = Math.Max(deduped[i].FanSpeedPercent, runningMinFan);
             runningMinFan = effectiveFan;
-            normalized.Add(new FanCurvePoint(sorted[i].TemperatureC, effectiveFan));
+            normalized.Add(new FanCurvePoint(deduped[i].TemperatureC, effectiveFan));
         }
 
         return new FanCurveValidationResult(true, string.Empty, normalized);
     }
 
     /// <summary>
-    /// Returns the unbypassable minimum safe fan speed percentage for the given GPU temperature.
+    /// Returns the hard minimum safe fan speed percentage for the given GPU temperature.
     /// </summary>
     public static int GetHardSafetyFloorPercent(int temperatureC, uint? shutdownThresholdC = null)
     {
@@ -168,14 +175,9 @@ public static class FanCurveSafetyPolicy
             FanCurvePoint a = normalizedPoints[i];
             FanCurvePoint b = normalizedPoints[i + 1];
 
-            if (temperatureC < a.TemperatureC || temperatureC > b.TemperatureC)
+            if (b.TemperatureC <= a.TemperatureC || temperatureC < a.TemperatureC || temperatureC > b.TemperatureC)
             {
                 continue;
-            }
-
-            if (b.TemperatureC == a.TemperatureC)
-            {
-                return Math.Clamp(Math.Max(a.FanSpeedPercent, b.FanSpeedPercent), MinFanPercent, MaxFanPercent);
             }
 
             double ratio = (double)(temperatureC - a.TemperatureC) / (b.TemperatureC - a.TemperatureC);
@@ -187,7 +189,7 @@ public static class FanCurveSafetyPolicy
     }
 
     /// <summary>
-    /// Evaluates a fan curve against current temperature with unbypassable thermal safety floors,
+    /// Evaluates a fan curve against current temperature with thermal safety floors,
     /// emergency override, hysteresis on temperature drops, and ramp-down rate limiting.
     /// </summary>
     public static FanCurveEvaluationResult Evaluate(
@@ -251,8 +253,17 @@ public static class FanCurveSafetyPolicy
             else
             {
                 int anchor = state.HoldAnchorTempC ?? currentTempC;
+                bool tempRoseDuringRampDown = state.IsRampingDown && currentTempC > anchor;
                 bool tempDroppedEnough = anchor - currentTempC >= clampedHysteresis;
-                if (state.IsRampingDown || tempDroppedEnough)
+
+                if (tempRoseDuringRampDown)
+                {
+                    // Cancel active ramp-down immediately when temperature rebounds.
+                    effective = Math.Max(previousFan, floorFan);
+                    hysteresisHeld = true;
+                    state = new FanCurveHysteresisState(effective, currentTempC, false);
+                }
+                else if (state.IsRampingDown || tempDroppedEnough)
                 {
                     int stepped = Math.Max(safeTarget, previousFan - MaxRampDownStepPercent);
                     effective = Math.Max(stepped, floorFan);

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using NvForge.Core.Abstractions;
 using NvForge.Core.DriverCatalog;
 using NvForge.Core.Logging;
 using Xunit;
@@ -38,7 +39,11 @@ public sealed class NvidiaDriverDownloadServiceTests : IDisposable
 
         using var httpClient = new HttpClient(handler);
         var logger = new DiagnosticLogger();
-        var service = new NvidiaDriverDownloadService(httpClient, _env, logger);
+        var service = new NvidiaDriverDownloadService(
+            httpClient,
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation));
 
         DriverLookupResult lookup = CreateValidLookup();
         DriverDownloadResult result = await service.DownloadDriverAsync(lookup, isDryRun: true);
@@ -63,7 +68,11 @@ public sealed class NvidiaDriverDownloadServiceTests : IDisposable
 
         using var httpClient = new HttpClient(handler);
         var logger = new DiagnosticLogger();
-        var service = new NvidiaDriverDownloadService(httpClient, _env, logger);
+        var service = new NvidiaDriverDownloadService(
+            httpClient,
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation));
 
         DriverLookupResult badLookup = CreateValidLookup() with
         {
@@ -96,7 +105,11 @@ public sealed class NvidiaDriverDownloadServiceTests : IDisposable
 
         using var httpClient = new HttpClient(handler);
         var logger = new DiagnosticLogger();
-        var service = new NvidiaDriverDownloadService(httpClient, _env, logger);
+        var service = new NvidiaDriverDownloadService(
+            httpClient,
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation));
 
         var reportedPercentages = new List<double>();
         var progress = new SyncProgress<DriverDownloadProgress>(p => reportedPercentages.Add(p.Percentage));
@@ -138,7 +151,11 @@ public sealed class NvidiaDriverDownloadServiceTests : IDisposable
         });
 
         using var validClient = new HttpClient(validRedirectHandler);
-        var validService = new NvidiaDriverDownloadService(validClient, _env, new DiagnosticLogger());
+        var validService = new NvidiaDriverDownloadService(
+            validClient,
+            _env,
+            new DiagnosticLogger(),
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation));
 
         DriverDownloadResult validResult = await validService.DownloadDriverAsync(
             CreateValidLookup() with
@@ -191,7 +208,11 @@ public sealed class NvidiaDriverDownloadServiceTests : IDisposable
 
         using var httpClient = new HttpClient(handler);
         var logger = new DiagnosticLogger();
-        var service = new NvidiaDriverDownloadService(httpClient, _env, logger);
+        var service = new NvidiaDriverDownloadService(
+            httpClient,
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation));
 
         DriverDownloadResult result = await service.DownloadDriverAsync(
             CreateValidLookup() with { SuggestedFileName = "582.80-cancel.exe" },
@@ -203,6 +224,141 @@ public sealed class NvidiaDriverDownloadServiceTests : IDisposable
         Assert.False(File.Exists(result.TargetFilePath));
         Assert.False(File.Exists(result.TargetFilePath + ".part"));
         Assert.Contains(logger.Entries, e => e.Message.Contains("[INFO]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DownloadDriverAsync_UntrustedSignature_DeletesFileAndLogsSecurity()
+    {
+        byte[] payload = "UNSIGNED_FAKE_INSTALLER"u8.ToArray();
+        var handler = new AsyncStubHttpMessageHandler((_, _) =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(payload)
+            };
+            resp.Content.Headers.ContentLength = payload.Length;
+            return Task.FromResult(resp);
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var logger = new DiagnosticLogger();
+        var service = new NvidiaDriverDownloadService(
+            httpClient,
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(shouldSucceed: false, failureReason: "Invalid signature"));
+
+        DriverDownloadResult result = await service.DownloadDriverAsync(
+            CreateValidLookup() with { SuggestedFileName = "582.80-unsigned.exe" },
+            isDryRun: false);
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.BlockedBySecurity);
+        Assert.False(File.Exists(result.TargetFilePath));
+        Assert.False(File.Exists(result.TargetFilePath + ".part"));
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CachedInstaller_UntrustedSignature_RejectedByFindAndDownloadReuse()
+    {
+        string downloadsDir = Path.Combine(_env.LocalAppData, "NvForge", "Downloads");
+        Directory.CreateDirectory(downloadsDir);
+        string cachedPath = Path.Combine(downloadsDir, "582.80-cached.exe");
+        await File.WriteAllBytesAsync(cachedPath, "tampered-cached-bytes"u8.ToArray());
+
+        int httpCalls = 0;
+        byte[] freshPayload = "fresh-signed-bytes"u8.ToArray();
+        var handler = new AsyncStubHttpMessageHandler((_, _) =>
+        {
+            httpCalls++;
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(freshPayload)
+            };
+            resp.Content.Headers.ContentLength = freshPayload.Length;
+            return Task.FromResult(resp);
+        });
+
+        int verifyCount = 0;
+        var verifier = new CallbackAuthenticodeVerifier((path, publisher) =>
+        {
+            Assert.Equal(TrustedAuthenticodePublishers.NvidiaCorporation, publisher);
+            verifyCount++;
+            // Reject the tampered cached file; accept the freshly downloaded .part file.
+            return path.EndsWith(".part", StringComparison.OrdinalIgnoreCase)
+                ? new AuthenticodeVerificationResult(true, "CN=NVIDIA Corporation", 0, string.Empty)
+                : new AuthenticodeVerificationResult(false, string.Empty, -2146762496, "Untrusted cached file");
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var logger = new DiagnosticLogger();
+        var service = new NvidiaDriverDownloadService(httpClient, _env, logger, verifier);
+
+        Assert.Null(service.FindExistingInstallerPath("582.80-cached.exe"));
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
+
+        DriverDownloadResult result = await service.DownloadDriverAsync(
+            CreateValidLookup() with { SuggestedFileName = "582.80-cached.exe" },
+            isDryRun: false);
+
+        Assert.True(result.Succeeded);
+        Assert.False(result.AlreadyExisted);
+        Assert.Equal(1, httpCalls);
+        Assert.Equal(freshPayload, await File.ReadAllBytesAsync(cachedPath));
+    }
+
+    [Fact]
+    public async Task DownloadDriverAsync_IdleTimeout_ReturnsFailedNotCancelledAndDeletesPart()
+    {
+        var handler = new AsyncStubHttpMessageHandler((_, _) =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new NeverEndingDelayStream())
+            };
+            resp.Content.Headers.ContentLength = 4096;
+            return Task.FromResult(resp);
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var logger = new DiagnosticLogger();
+        var service = new NvidiaDriverDownloadService(
+            httpClient,
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation),
+            readIdleTimeout: TimeSpan.FromMilliseconds(60));
+
+        DriverDownloadResult result = await service.DownloadDriverAsync(
+            CreateValidLookup() with { SuggestedFileName = "582.80-timeout.exe" },
+            isDryRun: false);
+
+        Assert.False(result.Succeeded);
+        Assert.False(result.WasCancelled);
+        Assert.False(File.Exists(result.TargetFilePath));
+        Assert.False(File.Exists(result.TargetFilePath + ".part"));
+    }
+
+    private sealed class NeverEndingDelayStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+            return 0;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private static DriverLookupResult CreateValidLookup() => new()

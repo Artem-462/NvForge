@@ -126,7 +126,8 @@ public sealed class PresentMonCaptureServiceTests : IDisposable
             new WindowsFileSystemOperator(),
             new FakePrivilegeChecker(isAdmin: true),
             _env,
-            new DiagnosticLogger());
+            new DiagnosticLogger(),
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.IntelCorporation));
 
         PresentMonCaptureResult result = await service.StartCaptureAsync(new PresentMonCaptureRequest
         {
@@ -144,5 +145,32 @@ public sealed class PresentMonCaptureServiceTests : IDisposable
         Assert.Contains("--timed", runner.Invocations[0].Args);
         Assert.Contains("30", runner.Invocations[0].Args);
         Assert.True(File.Exists(result.OutputCsvPath));
+    }
+
+    [Fact]
+    public async Task StartCaptureAsync_RejectsUntrustedPresentMonSignatureBeforeLaunch()
+    {
+        var runner = new FakeCommandRunner();
+        var logger = new DiagnosticLogger();
+        var service = new PresentMonCaptureService(
+            runner,
+            new WindowsFileSystemOperator(),
+            new FakePrivilegeChecker(isAdmin: true),
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(shouldSucceed: false, failureReason: "Unsigned binary"));
+
+        PresentMonCaptureResult result = await service.StartCaptureAsync(new PresentMonCaptureRequest
+        {
+            Slot = BenchmarkRunSlot.RunA,
+            PresentMonExePath = _validExePath,
+            DurationSeconds = 30,
+            IsDryRun = false
+        });
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.BlockedByValidation);
+        Assert.Empty(runner.Invocations);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
     }
 }

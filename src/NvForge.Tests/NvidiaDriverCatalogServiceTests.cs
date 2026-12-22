@@ -360,6 +360,32 @@ public sealed class NvidiaDriverCatalogServiceTests
         Assert.Equal("Timeout", timeoutResult.ErrorCode);
     }
 
+    [Fact]
+    public async Task LookupLatestDriverAsync_BlocksUntrustedRedirectWithSecurityRejected()
+    {
+        var handler = new StubHttpMessageHandler(_ =>
+        {
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri("https://evil.example.com/api/lookup");
+            return redirect;
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var logger = new DiagnosticLogger();
+        var service = new NvidiaDriverCatalogService(httpClient, logger);
+
+        DriverLookupResult result = await service.LookupLatestDriverAsync(new DriverLookupRequest
+        {
+            ManualSeriesId = 103,
+            ManualProductId = 811,
+            ManualOsId = 135
+        });
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("SecurityRejected", result.ErrorCode);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
+    }
+
     private static HttpResponseMessage XmlResponse(string xml) =>
         new(HttpStatusCode.OK)
         {

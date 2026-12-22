@@ -54,6 +54,9 @@ public sealed class NvidiaDownloadSecurityPolicyTests : IDisposable
     [InlineData("https://user@us.download.nvidia.com/582.80.exe")]
     [InlineData("https://us.download.nvidia.com:8443/582.80.exe")]
     [InlineData("https://us.download.nvidia.com/582.80.exe\n")]
+    [InlineData("https://us.download.nvidia.com/Windows/%252e%252e/582.80.exe")]
+    [InlineData(@"https://us.download.nvidia.com/Windows\582.80\driver.exe")]
+    [InlineData("https://us.download.nvidia.com/Windows/%255c582.80.exe")]
     public void ValidateDownloadUrl_RejectsUntrustedSchemesHostsAndPayloads(string url)
     {
         SecurityValidationResult result = NvidiaDownloadSecurityPolicy.ValidateDownloadUrl(url);
@@ -106,6 +109,9 @@ public sealed class NvidiaDownloadSecurityPolicyTests : IDisposable
     [InlineData(".exe", false)]
     [InlineData("driver.msi", false)]
     [InlineData("CON.exe", false)]
+    [InlineData("CON.1.exe", false)]
+    [InlineData("NUL.foo.exe", false)]
+    [InlineData("LPT1.bar.exe", false)]
     [InlineData(" driver.exe", false)]
     public void ValidateInstallerFileName_EnforcesStrictSingleSegmentExe(string fileName, bool expectedValid)
     {

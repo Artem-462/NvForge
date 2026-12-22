@@ -349,7 +349,7 @@ public sealed class NvPurgeSafetyTests : IDisposable
             "4a:StopSvc:NVDisplay.ContainerLocalSystem",
             "4a:DeleteSvc:NVDisplay.ContainerLocalSystem",
             "4b:DeleteTask:\\NvTmRep_CrashReport",
-            "5:Cmd:pnputil.exe /delete-driver oem10.inf /uninstall /force",
+            $"5:Cmd:{WindowsSystemPaths.PnpUtil} /delete-driver oem10.inf /uninstall /force",
             "6:DeleteDir:NVIDIA",
             "7:DeleteReg:LocalMachine\\SOFTWARE\\NVIDIA Corporation"
         ], trace);
@@ -710,6 +710,8 @@ internal sealed class SpyFileSystemOperator(
 
     public bool DirectoryExists(string path) => inner.DirectoryExists(path);
     public bool FileExists(string path) => inner.FileExists(path);
+    public bool IsReparsePoint(string path) => inner.IsReparsePoint(path);
+    public long? TryGetFileLength(string path) => inner.TryGetFileLength(path);
     public DirectoryScanStats ScanDirectory(string path) => inner.ScanDirectory(path);
     public IReadOnlyList<string> EnumerateFiles(string path, string searchPattern = "*", bool recursive = false) =>
         inner.EnumerateFiles(path, searchPattern, recursive);

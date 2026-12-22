@@ -8,10 +8,12 @@ namespace NvForge.Core.Experimental;
 public sealed class NvmlTelemetryService : IDisposable
 {
     private readonly INvmlClient _nvmlClient;
+    private readonly bool _ownsClient;
 
-    public NvmlTelemetryService(INvmlClient nvmlClient)
+    public NvmlTelemetryService(INvmlClient nvmlClient, bool ownsClient = false)
     {
         _nvmlClient = nvmlClient ?? throw new ArgumentNullException(nameof(nvmlClient));
+        _ownsClient = ownsClient;
     }
 
     public NvmlAvailability ProbeAvailability() => _nvmlClient.ProbeAvailability();
@@ -88,5 +90,11 @@ public sealed class NvmlTelemetryService : IDisposable
             ThrottlePills: pills);
     }
 
-    public void Dispose() => _nvmlClient.Dispose();
+    public void Dispose()
+    {
+        if (_ownsClient)
+        {
+            _nvmlClient.Dispose();
+        }
+    }
 }

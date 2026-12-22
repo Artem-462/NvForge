@@ -130,7 +130,7 @@ public sealed class ToolProvisioningServicesTests : IDisposable
 
         var runner = new FakeCommandRunner(onRun: (fileName, args) =>
         {
-            Assert.Equal("msiexec.exe", fileName);
+            Assert.Equal(WindowsSystemPaths.MsiExec, fileName);
             Assert.Contains("/a", args);
             Assert.Contains("/qn", args);
             string targetArg = args.Single(a => a.StartsWith("TARGETDIR=", StringComparison.Ordinal));
@@ -284,7 +284,8 @@ public sealed class ToolProvisioningServicesTests : IDisposable
 
         using var httpClient = new HttpClient(handler);
         var logger = new DiagnosticLogger();
-        var service = new PresentMonProvisioningService(httpClient, _env, logger);
+        var verifier = new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.IntelCorporation);
+        var service = new PresentMonProvisioningService(httpClient, _env, logger, verifier);
 
         ToolProvisioningResult result = await service.ProvisionAsync(isDryRun: false);
 
@@ -299,8 +300,205 @@ public sealed class ToolProvisioningServicesTests : IDisposable
             new WindowsFileSystemOperator(),
             new FakePrivilegeChecker(isAdmin: false),
             _env,
-            logger);
+            logger,
+            verifier);
         Assert.Equal(result.ExecutablePath, capture.DetectPresentMonPath());
+    }
+
+    [Fact]
+    public async Task PresentMon_MissingDigest_FailsClosedAndLogsSecurity()
+    {
+        const string releaseJson = """
+            {
+              "tag_name": "v2.6.1",
+              "assets": [
+                {
+                  "name": "PresentMon-2.6.1-x64.exe",
+                  "browser_download_url": "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe"
+                }
+              ]
+            }
+            """;
+
+        int downloadCalls = 0;
+        var handler = new AsyncStubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.Host == "api.github.com")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                });
+            }
+
+            downloadCalls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var logger = new DiagnosticLogger();
+        var service = new PresentMonProvisioningService(
+            httpClient,
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.IntelCorporation));
+
+        ToolProvisioningResult result = await service.ProvisionAsync(isDryRun: false);
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.BlockedBySecurity);
+        Assert.Equal(0, downloadCalls);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task PresentMon_UntrustedSignature_DeletesFileAndLogsSecurity()
+    {
+        byte[] exeBytes = Encoding.UTF8.GetBytes("unsigned-presentmon-2.6.1");
+        string validHash = ComputeSha256Hex(exeBytes);
+        string releaseJson = $$"""
+            {
+              "tag_name": "v2.6.1",
+              "assets": [
+                {
+                  "name": "PresentMon-2.6.1-x64.exe",
+                  "browser_download_url": "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe",
+                  "digest": "sha256:{{validHash}}"
+                }
+              ]
+            }
+            """;
+
+        var handler = new AsyncStubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.Host == "api.github.com")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                });
+            }
+
+            var dlResp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(exeBytes)
+            };
+            dlResp.Content.Headers.ContentLength = exeBytes.Length;
+            return Task.FromResult(dlResp);
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var logger = new DiagnosticLogger();
+        var service = new PresentMonProvisioningService(
+            httpClient,
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(shouldSucceed: false, failureReason: "Unsigned binary"));
+
+        ToolProvisioningResult result = await service.ProvisionAsync(isDryRun: false);
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.BlockedBySecurity);
+        Assert.Empty(Directory.GetFiles(service.ToolsDirectory));
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SevenZip_IdleTimeoutDistinguishedFromUserCancellation()
+    {
+        var stallHandler = new AsyncStubHttpMessageHandler((_, _) =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StallingStream())
+            };
+            resp.Content.Headers.ContentLength = 1024;
+            return Task.FromResult(resp);
+        });
+
+        using var stallClient = new HttpClient(stallHandler);
+        var stallLogger = new DiagnosticLogger();
+        var stallService = new SevenZipProvisioningService(
+            stallClient,
+            new FakeCommandRunner(),
+            _env,
+            stallLogger,
+            readIdleTimeout: TimeSpan.FromMilliseconds(60));
+
+        ToolProvisioningResult timeoutResult = await stallService.ProvisionAsync(isDryRun: false);
+        Assert.False(timeoutResult.Succeeded);
+        Assert.False(timeoutResult.WasCancelled);
+        Assert.Empty(Directory.GetFiles(stallService.ToolsDirectory));
+    }
+
+    [Fact]
+    public async Task PresentMon_IdleTimeoutDistinguishedFromUserCancellation()
+    {
+        string fakeHash = ComputeSha256Hex(Encoding.UTF8.GetBytes("placeholder"));
+        string releaseJson = $$"""
+            {
+              "tag_name": "v2.6.1",
+              "assets": [
+                {
+                  "name": "PresentMon-2.6.1-x64.exe",
+                  "browser_download_url": "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe",
+                  "digest": "sha256:{{fakeHash}}"
+                }
+              ]
+            }
+            """;
+
+        var handler = new AsyncStubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.Host == "api.github.com")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                });
+            }
+
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StallingStream())
+            };
+            resp.Content.Headers.ContentLength = 1024;
+            return Task.FromResult(resp);
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var service = new PresentMonProvisioningService(
+            httpClient,
+            _env,
+            new DiagnosticLogger(),
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.IntelCorporation),
+            readIdleTimeout: TimeSpan.FromMilliseconds(60));
+
+        ToolProvisioningResult result = await service.ProvisionAsync(isDryRun: false);
+        Assert.False(result.Succeeded);
+        Assert.False(result.WasCancelled);
+        Assert.Empty(Directory.GetFiles(service.ToolsDirectory));
+    }
+
+    private sealed class StallingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+            return 0;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private static string ComputeSha256Hex(byte[] data) =>

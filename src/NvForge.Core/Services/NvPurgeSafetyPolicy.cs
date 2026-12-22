@@ -158,12 +158,12 @@ public static partial class NvPurgeSafetyPolicy
         ArgumentNullException.ThrowIfNull(env);
 
         var list = new List<(string DirectoryPath, bool RequiresAdmin)>(6);
-        AddIfValid(list, Path.Combine(env.ProgramFiles, "NVIDIA Corporation"), requiresAdmin: true);
-        AddIfValid(list, Path.Combine(env.ProgramFilesX86, "NVIDIA Corporation"), requiresAdmin: true);
-        AddIfValid(list, Path.Combine(env.ProgramData, "NVIDIA Corporation"), requiresAdmin: true);
-        AddIfValid(list, Path.Combine(env.LocalAppData, "NVIDIA"), requiresAdmin: false);
-        AddIfValid(list, Path.Combine(env.LocalAppData, "NVIDIA Corporation"), requiresAdmin: false);
-        AddIfValid(list, Path.Combine(env.SystemDriveRoot, "NVIDIA"), requiresAdmin: true);
+        AddIfValid(list, env.ProgramFiles, "NVIDIA Corporation", requiresAdmin: true);
+        AddIfValid(list, env.ProgramFilesX86, "NVIDIA Corporation", requiresAdmin: true);
+        AddIfValid(list, env.ProgramData, "NVIDIA Corporation", requiresAdmin: true);
+        AddIfValid(list, env.LocalAppData, "NVIDIA", requiresAdmin: false);
+        AddIfValid(list, env.LocalAppData, "NVIDIA Corporation", requiresAdmin: false);
+        AddIfValid(list, env.SystemDriveRoot, "NVIDIA", requiresAdmin: true);
         return list;
     }
 
@@ -225,12 +225,37 @@ public static partial class NvPurgeSafetyPolicy
     public static string NormalizePath(string path) =>
         Path.GetFullPath(path).TrimEnd('\\', '/');
 
+    internal static bool IsValidEnvironmentRoot(string? root)
+    {
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            return false;
+        }
+
+        string trimmed = root.Trim();
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
+            trimmed.StartsWith("//", StringComparison.Ordinal) ||
+            trimmed.Contains("..", StringComparison.Ordinal) ||
+            trimmed.IndexOfAny(DangerousTokenChars) >= 0)
+        {
+            return false;
+        }
+
+        return Path.IsPathRooted(trimmed);
+    }
+
     private static void AddIfValid(
         ICollection<(string DirectoryPath, bool RequiresAdmin)> list,
-        string path,
+        string? envRoot,
+        string subPath,
         bool requiresAdmin)
     {
-        string normalized = NormalizePath(path);
+        if (!IsValidEnvironmentRoot(envRoot))
+        {
+            return;
+        }
+
+        string normalized = NormalizePath(Path.Combine(envRoot!.Trim(), subPath));
         if (!list.Any(item => string.Equals(item.DirectoryPath, normalized, StringComparison.OrdinalIgnoreCase)))
         {
             list.Add((normalized, requiresAdmin));

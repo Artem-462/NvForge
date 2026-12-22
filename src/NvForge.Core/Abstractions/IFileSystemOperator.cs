@@ -26,6 +26,8 @@ public interface IFileSystemOperator
 {
     bool DirectoryExists(string path);
     bool FileExists(string path);
+    bool IsReparsePoint(string path);
+    long? TryGetFileLength(string path);
     DirectoryScanStats ScanDirectory(string path);
     IReadOnlyList<string> EnumerateFiles(string path, string searchPattern = "*", bool recursive = false);
     IReadOnlyList<string> EnumerateDirectories(string path);

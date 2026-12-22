@@ -962,16 +962,18 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
         double x65 = Floor65LineX;
         double x75 = Floor75LineX;
         double xEm = EmergencyLineX;
+        double tier1X = Math.Min(x65, xEm);
+        double tier2X = Math.Min(x75, xEm);
         double y0 = FanToY(0, h);
         double y40 = FanToY(FanCurveSafetyPolicy.Tier1MinFanPercent, h);
         double y65 = FanToY(FanCurveSafetyPolicy.Tier2MinFanPercent, h);
         double y100 = FanToY(100, h);
 
         SafetyFloorPolygonPoints = FreezePoints([
-            new Point(x65, y0),
-            new Point(x65, y40),
-            new Point(x75, y40),
-            new Point(x75, y65),
+            new Point(tier1X, y0),
+            new Point(tier1X, y40),
+            new Point(tier2X, y40),
+            new Point(tier2X, y65),
             new Point(xEm, y65),
             new Point(xEm, y100),
             new Point(w, y100),
@@ -979,10 +981,10 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
         ]);
 
         SafetyFloorOutlinePoints = FreezePoints([
-            new Point(x65, y0),
-            new Point(x65, y40),
-            new Point(x75, y40),
-            new Point(x75, y65),
+            new Point(tier1X, y0),
+            new Point(tier1X, y40),
+            new Point(tier2X, y40),
+            new Point(tier2X, y65),
             new Point(xEm, y65),
             new Point(xEm, y100),
             new Point(w, y100)
@@ -1017,7 +1019,7 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
 
         UserCurveLinePoints = FreezePoints(userLine);
 
-        // Effective curve sampled every 1 C to show exact unbypassable safety steps.
+        // Effective curve sampled every 1 C to show exact hard safety steps.
         var effLine = new List<Point>((int)(GraphMaxTempC - GraphMinTempC) + 1);
         var effArea = new List<Point>((int)(GraphMaxTempC - GraphMinTempC) + 3) { new(0, h) };
         for (int t = (int)GraphMinTempC; t <= (int)GraphMaxTempC; t++)

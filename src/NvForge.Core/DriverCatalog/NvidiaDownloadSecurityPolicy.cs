@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using NvForge.Core.Infrastructure;
 
 namespace NvForge.Core.DriverCatalog;
 
@@ -40,6 +41,12 @@ public static partial class NvidiaDownloadSecurityPolicy
         "download.nvidia.com"
     };
 
+    private static readonly HashSet<string> AllowedCatalogHostsSet = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "www.nvidia.com",
+        "gfwsl.geforce.com"
+    };
+
     private static readonly HashSet<string> ReservedWindowsDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL",
@@ -75,6 +82,58 @@ public static partial class NvidiaDownloadSecurityPolicy
 
     public static SecurityValidationResult ValidateReleaseNotesUrl(string? url) =>
         ValidateUrlAgainstAllowlist(url, IsAllowedReleaseNotesHost, "release notes");
+
+    public static SecurityValidationResult ValidateCatalogUrl(string? url)
+    {
+        SecurityValidationResult hostCheck = ValidateUrlAgainstAllowlist(
+            url,
+            host => AllowedCatalogHostsSet.Contains(host),
+            "catalog");
+        if (!hostCheck.IsValid || hostCheck.ValidatedUri is null)
+        {
+            return hostCheck;
+        }
+
+        Uri uri = hostCheck.ValidatedUri;
+        bool allowedPath =
+            (string.Equals(uri.Host, "www.nvidia.com", StringComparison.OrdinalIgnoreCase) &&
+             uri.AbsolutePath.StartsWith("/Download/API/", StringComparison.OrdinalIgnoreCase)) ||
+            (string.Equals(uri.Host, "gfwsl.geforce.com", StringComparison.OrdinalIgnoreCase) &&
+             uri.AbsolutePath.StartsWith("/services_toolkit/services/com/nvidia/services/", StringComparison.OrdinalIgnoreCase));
+
+        if (!allowedPath)
+        {
+            return new SecurityValidationResult(
+                false,
+                FailureReason: $"Path '{uri.AbsolutePath}' is outside the NVIDIA catalog API allowlist.");
+        }
+
+        return hostCheck;
+    }
+
+    public static SecurityValidationResult ValidateCatalogRedirect(Uri currentUri, Uri? locationHeader)
+    {
+        ArgumentNullException.ThrowIfNull(currentUri);
+
+        if (locationHeader is null)
+        {
+            return new SecurityValidationResult(false, FailureReason: "Redirect target Location header is missing.");
+        }
+
+        Uri resolvedUri;
+        try
+        {
+            resolvedUri = locationHeader.IsAbsoluteUri
+                ? locationHeader
+                : new Uri(currentUri, locationHeader);
+        }
+        catch (UriFormatException ex)
+        {
+            return new SecurityValidationResult(false, FailureReason: $"Malformed redirect target: {ex.Message}");
+        }
+
+        return ValidateCatalogUrl(resolvedUri.AbsoluteUri);
+    }
 
     public static SecurityValidationResult ValidateRedirectTarget(Uri currentUri, Uri? locationHeader)
     {
@@ -144,8 +203,13 @@ public static partial class NvidiaDownloadSecurityPolicy
             return new FileNameValidationResult(false, FailureReason: "Installer filename must have a valid .exe extension.");
         }
 
+        int firstDot = fileName.IndexOf('.');
+        string firstSegment = (firstDot >= 0 ? fileName[..firstDot] : fileName).TrimEnd();
         string baseName = Path.GetFileNameWithoutExtension(fileName);
-        if (string.IsNullOrWhiteSpace(baseName) || ReservedWindowsDeviceNames.Contains(baseName))
+        if (string.IsNullOrWhiteSpace(firstSegment) ||
+            string.IsNullOrWhiteSpace(baseName) ||
+            ReservedWindowsDeviceNames.Contains(firstSegment) ||
+            ReservedWindowsDeviceNames.Contains(baseName))
         {
             return new FileNameValidationResult(false, FailureReason: "Installer filename uses a reserved Windows device name.");
         }
@@ -213,6 +277,11 @@ public static partial class NvidiaDownloadSecurityPolicy
             }
         }
 
+        if (SafeHttpHelper.ContainsPathTraversal(url, forbidBackslash: true))
+        {
+            return new SecurityValidationResult(false, FailureReason: $"Path traversal rejected in {urlKind} URL.");
+        }
+
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
         {
             return new SecurityValidationResult(false, FailureReason: $"Malformed {urlKind} URL.");
@@ -236,6 +305,11 @@ public static partial class NvidiaDownloadSecurityPolicy
         if (!uri.IsDefaultPort || uri.Port != 443)
         {
             return new SecurityValidationResult(false, FailureReason: $"Non-standard port {uri.Port} rejected for {urlKind} URL.");
+        }
+
+        if (SafeHttpHelper.ContainsPathTraversal(uri.AbsolutePath, forbidBackslash: true))
+        {
+            return new SecurityValidationResult(false, FailureReason: $"Path traversal rejected in {urlKind} URL.");
         }
 
         if (!isAllowedHost(uri.Host) || !isAllowedHost(uri.IdnHost))

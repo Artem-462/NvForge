@@ -214,24 +214,34 @@ public sealed class CacheCleanerService
             outcomes);
     }
 
-    private IReadOnlyList<CacheTargetDefinition> GetDefinitions() =>
-    [
-        new(CacheTargetKind.DxCache, "Cache_Target_DxCache",
-            NvPurgeSafetyPolicy.NormalizePath(Path.Combine(_env.LocalAppData, "NVIDIA", "DXCache")),
-            DefaultSelected: true, RequiresAdmin: false),
-        new(CacheTargetKind.GlCache, "Cache_Target_GlCache",
-            NvPurgeSafetyPolicy.NormalizePath(Path.Combine(_env.LocalAppData, "NVIDIA", "GLCache")),
-            DefaultSelected: true, RequiresAdmin: false),
-        new(CacheTargetKind.NvCache, "Cache_Target_NvCache",
-            NvPurgeSafetyPolicy.NormalizePath(Path.Combine(_env.LocalAppData, "NVIDIA Corporation", "NV_Cache")),
-            DefaultSelected: true, RequiresAdmin: false),
-        new(CacheTargetKind.D3dsCache, "Cache_Target_D3dsCache",
-            NvPurgeSafetyPolicy.NormalizePath(Path.Combine(_env.LocalAppData, "D3DSCache")),
-            DefaultSelected: false, RequiresAdmin: false),
-        new(CacheTargetKind.NvidiaInstallerCache, "Cache_Target_InstallerCache",
-            NvPurgeSafetyPolicy.NormalizePath(Path.Combine(_env.SystemDriveRoot, "NVIDIA")),
-            DefaultSelected: false, RequiresAdmin: true)
-    ];
+    private IReadOnlyList<CacheTargetDefinition> GetDefinitions()
+    {
+        var list = new List<CacheTargetDefinition>(5);
+        AddIfValid(list, CacheTargetKind.DxCache, "Cache_Target_DxCache", _env.LocalAppData, Path.Combine("NVIDIA", "DXCache"), defaultSelected: true, requiresAdmin: false);
+        AddIfValid(list, CacheTargetKind.GlCache, "Cache_Target_GlCache", _env.LocalAppData, Path.Combine("NVIDIA", "GLCache"), defaultSelected: true, requiresAdmin: false);
+        AddIfValid(list, CacheTargetKind.NvCache, "Cache_Target_NvCache", _env.LocalAppData, Path.Combine("NVIDIA Corporation", "NV_Cache"), defaultSelected: true, requiresAdmin: false);
+        AddIfValid(list, CacheTargetKind.D3dsCache, "Cache_Target_D3dsCache", _env.LocalAppData, "D3DSCache", defaultSelected: false, requiresAdmin: false);
+        AddIfValid(list, CacheTargetKind.NvidiaInstallerCache, "Cache_Target_InstallerCache", _env.SystemDriveRoot, "NVIDIA", defaultSelected: false, requiresAdmin: true);
+        return list;
+    }
+
+    private static void AddIfValid(
+        ICollection<CacheTargetDefinition> list,
+        CacheTargetKind kind,
+        string nameKey,
+        string? envRoot,
+        string relativePath,
+        bool defaultSelected,
+        bool requiresAdmin)
+    {
+        if (!NvPurgeSafetyPolicy.IsValidEnvironmentRoot(envRoot))
+        {
+            return;
+        }
+
+        string normalized = NvPurgeSafetyPolicy.NormalizePath(Path.Combine(envRoot!.Trim(), relativePath));
+        list.Add(new CacheTargetDefinition(kind, nameKey, normalized, defaultSelected, requiresAdmin));
+    }
 
     private static CacheTargetDefinition? FindMatchingAllowedDefinition(
         string? candidatePath,

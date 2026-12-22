@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using NvForge.Core.Abstractions;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 
@@ -8,7 +9,7 @@ namespace NvForge.Core.Services;
 
 /// <summary>
 /// Open-source, strictly NVIDIA-only driver uninstaller with Dry-Run preview,
-/// Safe Mode guardrails, restore point integration, and Windows Update policy backup/restore.
+/// Safe Mode checks, restore point integration, and Windows Update policy backup/restore.
 /// </summary>
 public sealed class NvPurgeService
 {
@@ -280,7 +281,7 @@ public sealed class NvPurgeService
         }
 
         CommandExecutionResult result = await _commandRunner.RunAsync(
-            "bcdedit.exe",
+            WindowsSystemPaths.BcdEdit,
             args,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -600,7 +601,7 @@ public sealed class NvPurgeService
                 }
 
                 CommandExecutionResult cmdResult = await _commandRunner.RunAsync(
-                    "pnputil.exe",
+                    WindowsSystemPaths.PnpUtil,
                     ["/delete-driver", cleanInf, "/uninstall", "/force"],
                     cancellationToken: cancellationToken).ConfigureAwait(false);
 

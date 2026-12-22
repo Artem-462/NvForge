@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 
 namespace NvForge.Core.Updates;
@@ -20,7 +21,7 @@ public sealed class AppUpdateService : IAppUpdateService
     public const string AllowedApiHost = "api.github.com";
     public const string AllowedApiPathPrefix = "/repos/Artem-462/NvForge/";
     public const string AllowedReleaseHost = "github.com";
-    public const string AllowedReleasePathPrefix = "/Artem-462/NvForge/";
+    public const string AllowedReleasePathPrefix = "/Artem-462/NvForge/releases/";
 
     private const string LogCategory = "AppUpdates";
     private const int MaxSummaryLength = 260;
@@ -42,6 +43,30 @@ public sealed class AppUpdateService : IAppUpdateService
 
     public static AppUpdateUrlValidationResult ValidateApiUrl(string? url) =>
         ValidateHttpsHostAndPrefix(url, AllowedApiHost, AllowedApiPathPrefix, "API");
+
+    public static AppUpdateUrlValidationResult ValidateApiRedirect(Uri currentUri, Uri? locationHeader)
+    {
+        ArgumentNullException.ThrowIfNull(currentUri);
+
+        if (locationHeader is null)
+        {
+            return new AppUpdateUrlValidationResult(false, FailureReason: "Redirect Location header is missing.");
+        }
+
+        Uri resolved;
+        try
+        {
+            resolved = locationHeader.IsAbsoluteUri
+                ? locationHeader
+                : new Uri(currentUri, locationHeader);
+        }
+        catch (UriFormatException ex)
+        {
+            return new AppUpdateUrlValidationResult(false, FailureReason: $"Malformed redirect target: {ex.Message}");
+        }
+
+        return ValidateApiUrl(resolved.AbsoluteUri);
+    }
 
     public static AppUpdateUrlValidationResult ValidateReleasePageUrl(string? url) =>
         ValidateHttpsHostAndPrefix(url, AllowedReleaseHost, AllowedReleasePathPrefix, "release page");
@@ -104,18 +129,52 @@ public sealed class AppUpdateService : IAppUpdateService
 
         _logger.LogInfo(LogCategory, $"Checking GitHub Releases for updates (current v{_currentVersion})...");
 
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(RequestTimeout);
-
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, apiCheck.ValidatedUri);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-            request.Headers.UserAgent.ParseAdd($"NvForge/{_currentVersion}");
+            SafeHttpHelper.SafeHttpSendResult sendResult = await SafeHttpHelper.SendWithValidatedRedirectsAsync(
+                _httpClient,
+                apiCheck.ValidatedUri,
+                (currentUri, location) =>
+                {
+                    AppUpdateUrlValidationResult check = ValidateApiRedirect(currentUri, location);
+                    return (check.IsValid, check.ValidatedUri, check.FailureReason);
+                },
+                HttpCompletionOption.ResponseContentRead,
+                cancellationToken,
+                configureRequest: req =>
+                {
+                    req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+                    req.Headers.UserAgent.ParseAdd($"NvForge/{_currentVersion}");
+                },
+                requestTimeout: RequestTimeout).ConfigureAwait(false);
 
-            using HttpResponseMessage response = await _httpClient
-                .SendAsync(request, HttpCompletionOption.ResponseContentRead, timeoutCts.Token)
-                .ConfigureAwait(false);
+            if (sendResult.SecurityFailureReason is not null)
+            {
+                _logger.LogError(LogCategory, $"[SECURITY] Blocked update API redirect: {sendResult.SecurityFailureReason}");
+                return new AppUpdateCheckResult
+                {
+                    Succeeded = false,
+                    BlockedBySecurity = true,
+                    CurrentVersion = _currentVersion,
+                    ErrorLocalizationKey = "About_UpdateSecurityError",
+                    ErrorMessage = sendResult.SecurityFailureReason
+                };
+            }
+
+            if (sendResult.TooManyRedirects || sendResult.Response is null)
+            {
+                const string msg = "Too many HTTP redirects while checking GitHub Releases.";
+                _logger.LogWarning(LogCategory, msg);
+                return new AppUpdateCheckResult
+                {
+                    Succeeded = false,
+                    CurrentVersion = _currentVersion,
+                    ErrorLocalizationKey = "About_UpdateGenericError",
+                    ErrorMessage = msg
+                };
+            }
+
+            using HttpResponseMessage response = sendResult.Response;
 
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
             {
@@ -157,10 +216,16 @@ public sealed class AppUpdateService : IAppUpdateService
                 };
             }
 
-            string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            readTimeoutCts.CancelAfter(RequestTimeout);
+            string json = await response.Content.ReadAsStringAsync(readTimeoutCts.Token).ConfigureAwait(false);
             return ParseReleasePayload(json);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
         {
             const string msg = "Update check timed out after 15 seconds.";
             _logger.LogWarning(LogCategory, msg);
@@ -366,8 +431,7 @@ public sealed class AppUpdateService : IAppUpdateService
             }
         }
 
-        if (url.Contains("..", StringComparison.Ordinal) ||
-            Uri.UnescapeDataString(url).Contains("..", StringComparison.Ordinal))
+        if (SafeHttpHelper.ContainsPathTraversal(url, forbidBackslash: true))
         {
             return new AppUpdateUrlValidationResult(false, FailureReason: $"Path traversal rejected in {urlKind} URL.");
         }
@@ -403,9 +467,7 @@ public sealed class AppUpdateService : IAppUpdateService
             return new AppUpdateUrlValidationResult(false, FailureReason: $"Host '{uri.Host}' is not allowed for {urlKind} URL.");
         }
 
-        string unescapedPath = Uri.UnescapeDataString(uri.AbsolutePath);
-        if (uri.AbsolutePath.Contains("..", StringComparison.Ordinal) ||
-            unescapedPath.Contains("..", StringComparison.Ordinal))
+        if (SafeHttpHelper.ContainsPathTraversal(uri.AbsolutePath, forbidBackslash: true))
         {
             return new AppUpdateUrlValidationResult(false, FailureReason: $"Path traversal rejected in {urlKind} URL.");
         }

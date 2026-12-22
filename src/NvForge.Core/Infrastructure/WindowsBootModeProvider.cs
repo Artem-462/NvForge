@@ -29,5 +29,6 @@ public sealed class WindowsBootModeProvider : IBootModeProvider
     }
 
     [DllImport("user32.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern int GetSystemMetrics(int nIndex);
 }

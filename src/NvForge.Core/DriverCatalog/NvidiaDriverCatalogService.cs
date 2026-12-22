@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 
@@ -323,7 +324,7 @@ public sealed class NvidiaDriverCatalogService : INvidiaDriverCatalogService
         {
             throw;
         }
-        catch (TaskCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
         {
             _logger.LogWarning(LogCategory, "NVIDIA driver catalog request timed out.");
             return new DriverLookupResult
@@ -331,6 +332,18 @@ public sealed class NvidiaDriverCatalogService : INvidiaDriverCatalogService
                 Succeeded = false,
                 ErrorCode = "Timeout",
                 ErrorMessage = "NVIDIA driver catalog request timed out.",
+                InstalledVersion = installedVersion,
+                Channel = request.Channel
+            };
+        }
+        catch (CatalogRedirectSecurityException ex)
+        {
+            _logger.LogError(LogCategory, $"[SECURITY] Rejected NVIDIA catalog redirect: {ex.Message}");
+            return new DriverLookupResult
+            {
+                Succeeded = false,
+                ErrorCode = "SecurityRejected",
+                ErrorMessage = ex.Message,
                 InstalledVersion = installedVersion,
                 Channel = request.Channel
             };
@@ -383,7 +396,14 @@ public sealed class NvidiaDriverCatalogService : INvidiaDriverCatalogService
             return Array.Empty<NvidiaCatalogEntry>();
         }
 
-        XDocument doc = XDocument.Parse(xml);
+        var xmlSettings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null
+        };
+        using var stringReader = new StringReader(xml);
+        using var xmlReader = XmlReader.Create(stringReader, xmlSettings);
+        XDocument doc = XDocument.Load(xmlReader);
         var entries = new List<NvidiaCatalogEntry>();
         var seenIds = new HashSet<int>();
 
@@ -661,11 +681,43 @@ public sealed class NvidiaDriverCatalogService : INvidiaDriverCatalogService
 
     private async Task<(int StatusCode, string Body)> FetchStringWithStatusAsync(string url, CancellationToken cancellationToken)
     {
-        using HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+        SecurityValidationResult initialCheck = NvidiaDownloadSecurityPolicy.ValidateCatalogUrl(url);
+        if (!initialCheck.IsValid || initialCheck.ValidatedUri is null)
+        {
+            throw new CatalogRedirectSecurityException(initialCheck.FailureReason ?? "Untrusted NVIDIA catalog URL.");
+        }
+
+        SafeHttpHelper.SafeHttpSendResult sendResult = await SafeHttpHelper.SendWithValidatedRedirectsAsync(
+            _httpClient,
+            initialCheck.ValidatedUri,
+            (currentUri, location) =>
+            {
+                SecurityValidationResult check = NvidiaDownloadSecurityPolicy.ValidateCatalogRedirect(currentUri, location);
+                return (check.IsValid, check.ValidatedUri, check.FailureReason);
+            },
+            HttpCompletionOption.ResponseContentRead,
+            cancellationToken,
+            requestTimeout: TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+
+        if (sendResult.SecurityFailureReason is not null)
+        {
+            throw new CatalogRedirectSecurityException(sendResult.SecurityFailureReason);
+        }
+
+        if (sendResult.TooManyRedirects || sendResult.Response is null)
+        {
+            throw new HttpRequestException("Too many HTTP redirects while querying NVIDIA catalog.");
+        }
+
+        using HttpResponseMessage response = sendResult.Response;
         response.EnsureSuccessStatusCode();
-        string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        readTimeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+        string body = await response.Content.ReadAsStringAsync(readTimeoutCts.Token).ConfigureAwait(false);
         return ((int)response.StatusCode, body);
     }
+
+    private sealed class CatalogRedirectSecurityException(string message) : Exception(message);
 
     private static int GetSuccessCount(JsonElement root)
     {

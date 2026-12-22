@@ -133,4 +133,55 @@ public sealed class WindowsShellLauncherTests
         Assert.Equal("ShellLauncher", entry.Category);
         Assert.Contains("cancelled by user", entry.Message);
     }
+
+    [Fact]
+    public void LaunchProcess_WhenNotElevated_UsesDirectExecutionWithArgumentList()
+    {
+        ProcessStartInfo? captured = null;
+        var launcher = new WindowsShellLauncher(new DiagnosticLogger(), info =>
+        {
+            captured = info;
+            return null;
+        });
+
+        bool ok = launcher.LaunchProcess(WindowsSystemPaths.PnpUtil, ["/enum-drivers"], runAsAdmin: false);
+
+        Assert.True(ok);
+        Assert.NotNull(captured);
+        Assert.False(captured!.UseShellExecute);
+        Assert.Equal(["/enum-drivers"], captured.ArgumentList);
+    }
+
+    [Fact]
+    public void OpenFolder_UsesFullExplorerPathAndRejectsUncAndSwitches()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"NvForge_ShellFolderTest_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            ProcessStartInfo? captured = null;
+            var launcher = new WindowsShellLauncher(new DiagnosticLogger(), info =>
+            {
+                captured = info;
+                return null;
+            });
+
+            Assert.True(launcher.OpenFolder(tempDir));
+            Assert.NotNull(captured);
+            Assert.Equal(WindowsSystemPaths.Explorer, captured!.FileName);
+            Assert.False(captured.UseShellExecute);
+            Assert.Equal([Path.GetFullPath(tempDir)], captured.ArgumentList);
+
+            Assert.False(launcher.OpenFolder(@"\\server\share"));
+            Assert.False(launcher.OpenFolder(@"/select,C:\Windows"));
+            Assert.False(launcher.OpenFolder(Path.Combine(tempDir, "does_not_exist_12345")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }

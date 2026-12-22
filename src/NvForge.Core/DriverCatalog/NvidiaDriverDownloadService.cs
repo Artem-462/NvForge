@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using NvForge.Core.Abstractions;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 
 namespace NvForge.Core.DriverCatalog;
@@ -25,20 +26,27 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
 {
     private const string LogCategory = "DriverDownload";
     private const int BufferSizeBytes = 81920;
-    private const int MaxRedirects = 5;
 
     private readonly HttpClient _httpClient;
     private readonly IEnvironmentPathProvider _env;
     private readonly IDiagnosticLogger _logger;
+    private readonly IAuthenticodeVerifier _authenticodeVerifier;
+    private readonly TimeSpan _readIdleTimeout;
 
     public NvidiaDriverDownloadService(
         HttpClient httpClient,
         IEnvironmentPathProvider env,
-        IDiagnosticLogger logger)
+        IDiagnosticLogger logger,
+        IAuthenticodeVerifier? authenticodeVerifier = null,
+        TimeSpan? readIdleTimeout = null)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _env = env ?? throw new ArgumentNullException(nameof(env));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _authenticodeVerifier = authenticodeVerifier ?? new WindowsAuthenticodeVerifier();
+        _readIdleTimeout = readIdleTimeout is { TotalMilliseconds: > 0 }
+            ? readIdleTimeout.Value
+            : SafeHttpHelper.DefaultStreamReadIdleTimeout;
     }
 
     public string GetDefaultDownloadsDirectory() =>
@@ -68,7 +76,29 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
         }
 
         var info = new FileInfo(path);
-        return info.Length > 0 ? path : null;
+        if (info.Length <= 0)
+        {
+            return null;
+        }
+
+        if (WindowsFileSystemOperator.IsPathReparsePoint(path))
+        {
+            _logger.LogError(LogCategory, $"[SECURITY] Ignored cached installer '{path}': file is a reparse point.");
+            return null;
+        }
+
+        AuthenticodeVerificationResult sigCheck = _authenticodeVerifier.VerifySignature(
+            path,
+            TrustedAuthenticodePublishers.NvidiaCorporation);
+        if (!sigCheck.IsValid)
+        {
+            _logger.LogError(
+                LogCategory,
+                $"[SECURITY] Rejected cached installer '{path}': Authenticode verification failed ({sigCheck.FailureReason}).");
+            return null;
+        }
+
+        return path;
     }
 
     public async Task<DriverDownloadResult> DownloadDriverAsync(
@@ -162,17 +192,38 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
             var existingInfo = new FileInfo(targetPath);
             if (existingInfo.Length > 0)
             {
-                _logger.LogInfo(
-                    LogCategory,
-                    $"[INFO] Official installer already present at '{targetPath}' ({existingInfo.Length} bytes). Reusing existing file.");
-                return new DriverDownloadResult
+                if (!WindowsFileSystemOperator.IsPathReparsePoint(targetPath))
                 {
-                    Succeeded = true,
-                    AlreadyExisted = true,
-                    TargetFilePath = targetPath,
-                    DownloadUrl = validatedUri.AbsoluteUri,
-                    BytesWritten = existingInfo.Length
-                };
+                    AuthenticodeVerificationResult existingSig = _authenticodeVerifier.VerifySignature(
+                        targetPath,
+                        TrustedAuthenticodePublishers.NvidiaCorporation);
+                    if (existingSig.IsValid)
+                    {
+                        _logger.LogInfo(
+                            LogCategory,
+                            $"[INFO] Official installer already present at '{targetPath}' ({existingInfo.Length} bytes, verified signature). Reusing existing file.");
+                        return new DriverDownloadResult
+                        {
+                            Succeeded = true,
+                            AlreadyExisted = true,
+                            TargetFilePath = targetPath,
+                            DownloadUrl = validatedUri.AbsoluteUri,
+                            BytesWritten = existingInfo.Length
+                        };
+                    }
+
+                    _logger.LogError(
+                        LogCategory,
+                        $"[SECURITY] Existing installer '{targetPath}' failed Authenticode verification ({existingSig.FailureReason}). Deleting and re-downloading.");
+                }
+                else
+                {
+                    _logger.LogError(
+                        LogCategory,
+                        $"[SECURITY] Existing installer '{targetPath}' is a reparse point. Deleting and re-downloading.");
+                }
+
+                TryDeleteFileQuietly(targetPath);
             }
         }
 
@@ -183,25 +234,37 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
         HttpResponseMessage? response = null;
         try
         {
-            (response, Uri finalUri, SecurityValidationResult? redirectSecurityFailure) =
-                await SendWithValidatedRedirectsAsync(validatedUri, cancellationToken).ConfigureAwait(false);
+            SafeHttpHelper.SafeHttpSendResult sendResult = await SafeHttpHelper.SendWithValidatedRedirectsAsync(
+                _httpClient,
+                validatedUri,
+                (currentUri, location) =>
+                {
+                    SecurityValidationResult check = NvidiaDownloadSecurityPolicy.ValidateRedirectTarget(currentUri, location);
+                    return (check.IsValid, check.ValidatedUri, check.FailureReason);
+                },
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken,
+                requestTimeout: _readIdleTimeout).ConfigureAwait(false);
 
-            if (redirectSecurityFailure is not null)
+            response = sendResult.Response;
+            Uri finalUri = sendResult.FinalUri;
+
+            if (sendResult.SecurityFailureReason is not null)
             {
                 _logger.LogError(
                     LogCategory,
-                    $"[SECURITY] Aborted download on redirect: {redirectSecurityFailure.FailureReason}");
+                    $"[SECURITY] Aborted download on redirect: {sendResult.SecurityFailureReason}");
                 return new DriverDownloadResult
                 {
                     Succeeded = false,
                     BlockedBySecurity = true,
                     TargetFilePath = targetPath,
                     DownloadUrl = validatedUri.AbsoluteUri,
-                    ErrorMessage = redirectSecurityFailure.FailureReason
+                    ErrorMessage = sendResult.SecurityFailureReason
                 };
             }
 
-            if (response is null)
+            if (sendResult.TooManyRedirects || response is null)
             {
                 return new DriverDownloadResult
                 {
@@ -265,7 +328,11 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
                 byte[] buffer = new byte[BufferSizeBytes];
                 while (true)
                 {
-                    int read = await contentStream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false);
+                    int read = await SafeHttpHelper.ReadChunkWithIdleTimeoutAsync(
+                        contentStream,
+                        buffer.AsMemory(0, buffer.Length),
+                        _readIdleTimeout,
+                        cancellationToken).ConfigureAwait(false);
                     if (read <= 0)
                     {
                         break;
@@ -312,12 +379,31 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
                 };
             }
 
+            AuthenticodeVerificationResult sigResult = _authenticodeVerifier.VerifySignature(
+                partPath,
+                TrustedAuthenticodePublishers.NvidiaCorporation);
+            if (!sigResult.IsValid)
+            {
+                TryDeleteFileQuietly(partPath);
+                _logger.LogError(
+                    LogCategory,
+                    $"[SECURITY] Downloaded NVIDIA installer failed Authenticode verification ({sigResult.FailureReason}). Deleted '{partPath}'.");
+                return new DriverDownloadResult
+                {
+                    Succeeded = false,
+                    BlockedBySecurity = true,
+                    TargetFilePath = targetPath,
+                    DownloadUrl = finalUri.AbsoluteUri,
+                    ErrorMessage = $"Downloaded installer failed NVIDIA Authenticode verification: {sigResult.FailureReason}"
+                };
+            }
+
             progress?.Report(BuildProgress(bytesWritten, totalBytes ?? bytesWritten, stopwatch.Elapsed, forceComplete: true));
             File.Move(partPath, targetPath, overwrite: true);
 
             _logger.LogInfo(
                 LogCategory,
-                $"[INFO] Completed official installer download ({bytesWritten} bytes) -> '{targetPath}'.");
+                $"[INFO] Completed verified official installer download ({bytesWritten} bytes) -> '{targetPath}'.");
 
             return new DriverDownloadResult
             {
@@ -327,7 +413,7 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
                 BytesWritten = bytesWritten
             };
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             TryDeleteFileQuietly(partPath);
             _logger.LogInfo(LogCategory, "[INFO] Driver download cancelled by user; removed incomplete .part file.");
@@ -338,6 +424,19 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
                 TargetFilePath = targetPath,
                 DownloadUrl = validatedUri.AbsoluteUri,
                 ErrorMessage = "Download cancelled."
+            };
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            TryDeleteFileQuietly(partPath);
+            _logger.LogWarning(LogCategory, $"Driver download timed out: {ex.Message}");
+            return new DriverDownloadResult
+            {
+                Succeeded = false,
+                WasCancelled = false,
+                TargetFilePath = targetPath,
+                DownloadUrl = validatedUri.AbsoluteUri,
+                ErrorMessage = $"Download timed out: {ex.Message}"
             };
         }
         catch (Exception ex)
@@ -356,42 +455,6 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
         {
             response?.Dispose();
         }
-    }
-
-    private async Task<(HttpResponseMessage? Response, Uri FinalUri, SecurityValidationResult? SecurityFailure)>
-        SendWithValidatedRedirectsAsync(Uri initialUri, CancellationToken cancellationToken)
-    {
-        Uri currentUri = initialUri;
-
-        for (int hop = 0; hop <= MaxRedirects; hop++)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
-            HttpResponseMessage response = await _httpClient
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false);
-
-            int status = (int)response.StatusCode;
-            if (status is 301 or 302 or 303 or 307 or 308)
-            {
-                Uri? location = response.Headers.Location;
-                response.Dispose();
-
-                SecurityValidationResult redirectCheck =
-                    NvidiaDownloadSecurityPolicy.ValidateRedirectTarget(currentUri, location);
-
-                if (!redirectCheck.IsValid || redirectCheck.ValidatedUri is null)
-                {
-                    return (null, currentUri, redirectCheck);
-                }
-
-                currentUri = redirectCheck.ValidatedUri;
-                continue;
-            }
-
-            return (response, currentUri, null);
-        }
-
-        return (null, currentUri, null);
     }
 
     private static DriverDownloadProgress BuildProgress(

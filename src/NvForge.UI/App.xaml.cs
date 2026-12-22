@@ -2,6 +2,7 @@ using System.IO;
 using System.Net.Http;
 using System.Reflection;
 using System.Windows;
+using Microsoft.Win32;
 using NvForge.Core;
 using NvForge.Core.DriverCatalog;
 using NvForge.Core.Experimental;
@@ -30,8 +31,12 @@ public partial class App : Application
     private DiagnosticLogger? _logger;
     private MainViewModel? _mainViewModel;
     private NativeNvApiDrsClient? _nvApiDrsClient;
+    private NativeNvmlClient? _nvmlClient;
+    private GpuTuningService? _gpuTuningService;
     private HttpClient? _catalogHttpClient;
     private HttpClient? _downloadHttpClient;
+    private string? _crashLogPath;
+    private bool _hooksSubscribed;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -65,7 +70,9 @@ public partial class App : Application
         var fileSystem = new WindowsFileSystemOperator();
         var restorePointProvider = new WmiRestorePointProvider();
         _nvApiDrsClient = new NativeNvApiDrsClient();
-        var nvmlClient = new NativeNvmlClient();
+        _nvmlClient = new NativeNvmlClient();
+        var authenticodeVerifier = new WindowsAuthenticodeVerifier();
+        _crashLogPath = Path.Combine(envProvider.LocalAppData, "NvForge", "Logs", "crash_diagnostics.log");
 
         var settingsService = new AppSettingsService(fileSystem, envProvider, _logger);
         var diagnosticService = new HardwareDiagnosticService(_logger, appVersion);
@@ -86,7 +93,8 @@ public partial class App : Application
             commandRunner,
             fileSystem,
             envProvider,
-            _logger);
+            _logger,
+            authenticodeVerifier);
 
         var cacheService = new CacheCleanerService(
             fileSystem,
@@ -109,18 +117,26 @@ public partial class App : Application
         var gameDiscoveryService = new GameDiscoveryService(registryOperator, fileSystem, envProvider, _logger);
         var gameProfileService = new GameProfileService(_nvApiDrsClient, tweakSnapshotService, _logger);
 
-        var nvmlTelemetryService = new NvmlTelemetryService(nvmlClient);
-        var gpuTuningService = new GpuTuningService(nvmlClient, privilegeChecker, _logger);
+        var nvmlTelemetryService = new NvmlTelemetryService(_nvmlClient, ownsClient: false);
+        _gpuTuningService = new GpuTuningService(
+            _nvmlClient,
+            privilegeChecker,
+            _logger,
+            env: envProvider);
+        _gpuTuningService.RecoverFromUncleanShutdownIfNeeded();
+
         var presentMonCsvParser = new PresentMonCsvParser(_logger);
         var presentMonCaptureService = new PresentMonCaptureService(
             commandRunner,
             fileSystem,
             privilegeChecker,
             envProvider,
-            _logger);
+            _logger,
+            authenticodeVerifier);
 
         _catalogHttpClient = new HttpClient(new SocketsHttpHandler
         {
+            AllowAutoRedirect = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             ConnectTimeout = TimeSpan.FromSeconds(15)
         })
@@ -141,10 +157,18 @@ public partial class App : Application
         _downloadHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd($"NvForge/{appVersion}");
 
         var catalogService = new NvidiaDriverCatalogService(_catalogHttpClient, _logger);
-        var downloadService = new NvidiaDriverDownloadService(_downloadHttpClient, envProvider, _logger);
+        var downloadService = new NvidiaDriverDownloadService(
+            _downloadHttpClient,
+            envProvider,
+            _logger,
+            authenticodeVerifier);
         var appUpdateService = new AppUpdateService(_catalogHttpClient, _logger, appVersion);
         var sevenZipProvisioningService = new SevenZipProvisioningService(_downloadHttpClient, commandRunner, envProvider, _logger);
-        var presentMonProvisioningService = new PresentMonProvisioningService(_downloadHttpClient, envProvider, _logger);
+        var presentMonProvisioningService = new PresentMonProvisioningService(
+            _downloadHttpClient,
+            envProvider,
+            _logger,
+            authenticodeVerifier);
 
         var driverStudioVm = new DriverStudioViewModel(
             purgeService,
@@ -184,7 +208,7 @@ public partial class App : Application
             presentMonProvisioningService);
 
         var powerFanTuningVm = new PowerFanTuningViewModel(
-            gpuTuningService,
+            _gpuTuningService,
             nvmlTelemetryService,
             privilegeChecker,
             localization,
@@ -211,9 +235,17 @@ public partial class App : Application
             appUpdateService,
             shellLauncher);
 
+        SessionEnding += OnSessionEnding;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+        AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+        _hooksSubscribed = true;
+
         DispatcherUnhandledException += (_, args) =>
         {
-            _logger.LogError("App", $"Unhandled UI exception: {args.Exception.Message}");
+            string detail = args.Exception.ToString();
+            _logger.LogError("App", $"Unhandled UI exception: {detail}");
+            AppendCrashLog("DispatcherUnhandledException", detail);
             args.Handled = true;
         };
 
@@ -226,10 +258,82 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        UnsubscribeSafetyHooks();
         _mainViewModel?.Dispose();
+        _gpuTuningService?.EnsureSafeShutdown();
+        _gpuTuningService?.Dispose();
         _nvApiDrsClient?.Dispose();
         _catalogHttpClient?.Dispose();
         _downloadHttpClient?.Dispose();
+        // Dispose NVML strictly last so fan restoration always executes against a live handle.
+        _nvmlClient?.Dispose();
         base.OnExit(e);
+    }
+
+    private void UnsubscribeSafetyHooks()
+    {
+        if (!_hooksSubscribed)
+        {
+            return;
+        }
+
+        _hooksSubscribed = false;
+        SessionEnding -= OnSessionEnding;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+        AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
+    }
+
+    private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
+    {
+        _logger?.LogWarning("App", $"Windows session ending ({e.ReasonSessionEnding}); restoring hardware Auto fan control.");
+        _gpuTuningService?.EnsureSafeShutdown();
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend)
+        {
+            _logger?.LogWarning("App", "System entering suspend; stopping manual fan curve and restoring hardware Auto.");
+            _gpuTuningService?.EnsureSafeShutdown();
+        }
+    }
+
+    private void OnProcessExit(object? sender, EventArgs e)
+    {
+        _gpuTuningService?.EnsureSafeShutdown();
+    }
+
+    private void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        string detail = e.ExceptionObject?.ToString() ?? "Unknown unhandled exception.";
+        _logger?.LogError("App", $"Unhandled domain exception (terminating={e.IsTerminating}): {detail}");
+        AppendCrashLog($"AppDomain.UnhandledException (terminating={e.IsTerminating})", detail);
+        _gpuTuningService?.EnsureSafeShutdown();
+    }
+
+    private void AppendCrashLog(string source, string detail)
+    {
+        if (string.IsNullOrWhiteSpace(_crashLogPath))
+        {
+            return;
+        }
+
+        try
+        {
+            string? dir = Path.GetDirectoryName(_crashLogPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.AppendAllText(
+                _crashLogPath,
+                $"[{DateTime.UtcNow:O}] {source}{Environment.NewLine}{detail}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch
+        {
+            // Best-effort crash diagnostics write.
+        }
     }
 }

@@ -17,6 +17,12 @@ public sealed class FanCurveSafetyPolicyTests
         Assert.True(FanCurveSafetyPolicy.TryClampPowerLimitMilliwatts(102.4, 60_000, 140_000, out uint mid));
         Assert.Equal(102_400u, mid);
 
+        // Regression check for uint overflow above ~4294.967 W.
+        Assert.True(FanCurveSafetyPolicy.TryClampPowerLimitMilliwatts(4295.0, 60_000, 350_000, out uint overflow1));
+        Assert.Equal(350_000u, overflow1);
+        Assert.True(FanCurveSafetyPolicy.TryClampPowerLimitMilliwatts(5_000_000.0, 60_000, 350_000, out uint overflow2));
+        Assert.Equal(350_000u, overflow2);
+
         Assert.False(FanCurveSafetyPolicy.TryClampPowerLimitMilliwatts(100.0, null, 140_000, out _));
         Assert.False(FanCurveSafetyPolicy.TryClampPowerLimitMilliwatts(100.0, 0, 140_000, out _));
         Assert.False(FanCurveSafetyPolicy.TryClampPowerLimitMilliwatts(100.0, 150_000, 140_000, out _));
@@ -86,12 +92,87 @@ public sealed class FanCurveSafetyPolicyTests
     }
 
     [Fact]
-    public void ComputeEmergencyTemperatureC_UsesSaferLowerBoundClampedTo80To90()
+    public void ComputeEmergencyTemperatureC_PreservesTenDegreeMarginForLaptopGpus()
     {
         Assert.Equal(83, FanCurveSafetyPolicy.ComputeEmergencyTemperatureC(null));
         Assert.Equal(83, FanCurveSafetyPolicy.ComputeEmergencyTemperatureC(102));
         Assert.Equal(81, FanCurveSafetyPolicy.ComputeEmergencyTemperatureC(91));
-        Assert.Equal(80, FanCurveSafetyPolicy.ComputeEmergencyTemperatureC(85));
+        Assert.Equal(75, FanCurveSafetyPolicy.ComputeEmergencyTemperatureC(85));
+        Assert.Equal(70, FanCurveSafetyPolicy.ComputeEmergencyTemperatureC(75));
+    }
+
+    [Fact]
+    public void ValidateAndNormalizeCurve_DeduplicatesIdenticalTemperaturesKeepingHighestFan()
+    {
+        FanCurveValidationResult result = FanCurveSafetyPolicy.ValidateAndNormalizeCurve(
+        [
+            new(50, 30),
+            new(50, 45),
+            new(70, 70)
+        ]);
+
+        Assert.True(result.IsValid);
+        Assert.Equal([50, 70], result.NormalizedPoints.Select(p => p.TemperatureC).ToArray());
+        Assert.Equal([45, 70], result.NormalizedPoints.Select(p => p.FanSpeedPercent).ToArray());
+        Assert.False(FanCurveSafetyPolicy.ValidateAndNormalizeCurve([new(50, 30), new(50, 50)]).IsValid);
+    }
+
+    [Fact]
+    public void Evaluate_HysteresisCancelsRampDownOnTemperatureRebound()
+    {
+        // Case 1: Rebound while ramping down with target still below previousFan must cancel ramp-down and hold.
+        IReadOnlyList<FanCurvePoint> steepCurve =
+        [
+            new(40, 20),
+            new(65, 45),
+            new(70, 95),
+            new(80, 100)
+        ];
+
+        FanCurveHysteresisState state = FanCurveHysteresisState.Initial;
+
+        FanCurveEvaluationResult t1 = FanCurveSafetyPolicy.Evaluate(steepCurve, 70, hysteresisC: 3, null, ref state);
+        Assert.Equal(95, t1.EffectiveFanPercent);
+
+        // Drop by 3 C starts ramp-down from 95% -> 87% (target at 67 C is 65%).
+        FanCurveEvaluationResult t2 = FanCurveSafetyPolicy.Evaluate(steepCurve, 67, hysteresisC: 3, null, ref state);
+        Assert.Equal(87, t2.EffectiveFanPercent);
+        Assert.True(state.IsRampingDown);
+
+        // Rebound 67 -> 68 C (target 75%) must cancel ramp-down and hold 87% instead of stepping down to 79%.
+        FanCurveEvaluationResult t3 = FanCurveSafetyPolicy.Evaluate(steepCurve, 68, hysteresisC: 3, null, ref state);
+        Assert.Equal(87, t3.EffectiveFanPercent);
+        Assert.True(t3.HysteresisHeld);
+        Assert.False(state.IsRampingDown);
+
+        // Further rise to 69 C (target 85%) keeps holding 87% without spinning down.
+        FanCurveEvaluationResult t4 = FanCurveSafetyPolicy.Evaluate(steepCurve, 69, hysteresisC: 3, null, ref state);
+        Assert.Equal(87, t4.EffectiveFanPercent);
+        Assert.True(t4.HysteresisHeld);
+        Assert.False(state.IsRampingDown);
+
+        // Case 2: Rebound 70 -> 67 -> 69 C where 69 C target exceeds current stepped speed immediately follows higher target.
+        IReadOnlyList<FanCurvePoint> kneeCurve =
+        [
+            new(40, 20),
+            new(66, 40),
+            new(67, 50),
+            new(69, 86),
+            new(70, 90),
+            new(80, 100)
+        ];
+
+        FanCurveHysteresisState kneeState = FanCurveHysteresisState.Initial;
+        Assert.Equal(90, FanCurveSafetyPolicy.Evaluate(kneeCurve, 70, hysteresisC: 3, null, ref kneeState).EffectiveFanPercent);
+
+        FanCurveEvaluationResult kneeDrop = FanCurveSafetyPolicy.Evaluate(kneeCurve, 67, hysteresisC: 3, null, ref kneeState);
+        Assert.Equal(82, kneeDrop.EffectiveFanPercent);
+        Assert.True(kneeState.IsRampingDown);
+
+        FanCurveEvaluationResult kneeRebound = FanCurveSafetyPolicy.Evaluate(kneeCurve, 69, hysteresisC: 3, null, ref kneeState);
+        Assert.Equal(86, kneeRebound.EffectiveFanPercent);
+        Assert.False(kneeRebound.HysteresisHeld);
+        Assert.False(kneeState.IsRampingDown);
     }
 
     [Fact]

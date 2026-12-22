@@ -21,6 +21,7 @@ internal static class DxgiAdapterProbe
     private const uint DxgiAdapterFlagSoftware = 2;
 
     [DllImport("dxgi.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
 
     public static IReadOnlyList<DxgiAdapterRecord> EnumerateHardwareAdapters()

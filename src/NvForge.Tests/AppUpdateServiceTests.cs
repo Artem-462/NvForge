@@ -181,10 +181,35 @@ public sealed class AppUpdateServiceTests
     [InlineData("https://github.com/OtherUser/NvForge/releases/tag/v0.5.0", false)]
     [InlineData("https://user@github.com/Artem-462/NvForge/releases/tag/v0.5.0", false)]
     [InlineData("https://github.com/Artem-462/NvForge/../Other/repo", false)]
+    [InlineData("https://github.com/Artem-462/NvForge/releases/%252e%252e/issues/1", false)]
+    [InlineData(@"https://github.com/Artem-462/NvForge/releases\tag/v0.5.0", false)]
+    [InlineData("https://github.com/Artem-462/NvForge/issues/1", false)]
     [InlineData("https://github.com/Artem-462/NvForge/releases/tag/v0.5.0", true)]
     public void ValidateReleasePageUrl_EnforcesStrictHostAndPath(string url, bool expectedValid)
     {
         AppUpdateUrlValidationResult result = AppUpdateService.ValidateReleasePageUrl(url);
         Assert.Equal(expectedValid, result.IsValid);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_UntrustedRedirect_IsBlockedBySecurity()
+    {
+        var handler = new AsyncStubHttpMessageHandler((_, _) =>
+        {
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri("https://evil.example.com/latest");
+            return Task.FromResult(redirect);
+        });
+
+        using var client = new HttpClient(handler);
+        var logger = new DiagnosticLogger();
+        var service = new AppUpdateService(client, logger, currentVersion: "0.5.0");
+
+        AppUpdateCheckResult result = await service.CheckForUpdatesAsync();
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.BlockedBySecurity);
+        Assert.Equal("About_UpdateSecurityError", result.ErrorLocalizationKey);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
     }
 }

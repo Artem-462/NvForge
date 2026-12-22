@@ -128,7 +128,7 @@ public sealed class WindowsShellLauncher : IShellLauncher
                 arguments,
                 workingDirectory,
                 runAsAdmin,
-                useShellExecute: true);
+                useShellExecute: runAsAdmin);
 
             using Process? _ = _processStarter(startInfo);
             return true;
@@ -152,28 +152,82 @@ public sealed class WindowsShellLauncher : IShellLauncher
 
     public bool OpenFolder(string folderPath)
     {
-        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
+        if (!TryValidateLocalDirectoryPath(folderPath, out string fullPath))
         {
-            _logger?.LogWarning(LogCategory, $"OpenFolder skipped: directory does not exist ('{folderPath}').");
+            _logger?.LogWarning(LogCategory, $"OpenFolder rejected invalid or non-local directory ('{folderPath}').");
             return false;
         }
 
         try
         {
             ProcessStartInfo startInfo = BuildProcessStartInfo(
-                "explorer.exe",
-                [folderPath],
-                useShellExecute: true);
+                WindowsSystemPaths.Explorer,
+                [fullPath],
+                useShellExecute: false);
 
             using Process? _ = _processStarter(startInfo);
             return true;
         }
         catch (Exception ex)
         {
-            _logger?.LogError(LogCategory, $"Failed to open folder '{folderPath}': {ex.GetType().Name}: {ex.Message}");
+            _logger?.LogError(LogCategory, $"Failed to open folder '{fullPath}': {ex.GetType().Name}: {ex.Message}");
             return false;
         }
     }
+
+    private static bool TryValidateLocalDirectoryPath(string? folderPath, out string fullPath)
+    {
+        fullPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            return false;
+        }
+
+        string trimmed = folderPath.Trim();
+        foreach (char c in trimmed)
+        {
+            if (char.IsControl(c))
+            {
+                return false;
+            }
+        }
+
+        if (trimmed.StartsWith('/') ||
+            trimmed.StartsWith('-') ||
+            trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
+            trimmed.StartsWith("//", StringComparison.Ordinal) ||
+            trimmed.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!IsLocalDriveRooted(trimmed))
+        {
+            return false;
+        }
+
+        try
+        {
+            string candidate = Path.GetFullPath(trimmed);
+            if (!IsLocalDriveRooted(candidate) || !Directory.Exists(candidate))
+            {
+                return false;
+            }
+
+            fullPath = candidate;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsLocalDriveRooted(string path) =>
+        path.Length >= 3 &&
+        char.IsAsciiLetter(path[0]) &&
+        path[1] == ':' &&
+        (path[2] == '\\' || path[2] == '/');
 
     public bool OpenUrl(string url)
     {

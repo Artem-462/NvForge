@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
 using NvForge.Core.Abstractions;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 
 namespace NvForge.Core.Experimental.Benchmarking;
@@ -24,19 +25,22 @@ public sealed partial class PresentMonCaptureService
     private readonly IPrivilegeChecker _privilegeChecker;
     private readonly IEnvironmentPathProvider _env;
     private readonly IDiagnosticLogger _logger;
+    private readonly IAuthenticodeVerifier _authenticodeVerifier;
 
     public PresentMonCaptureService(
         ISystemCommandRunner commandRunner,
         IFileSystemOperator fileSystem,
         IPrivilegeChecker privilegeChecker,
         IEnvironmentPathProvider env,
-        IDiagnosticLogger logger)
+        IDiagnosticLogger logger,
+        IAuthenticodeVerifier? authenticodeVerifier = null)
     {
         _commandRunner = commandRunner ?? throw new ArgumentNullException(nameof(commandRunner));
         _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
         _privilegeChecker = privilegeChecker ?? throw new ArgumentNullException(nameof(privilegeChecker));
         _env = env ?? throw new ArgumentNullException(nameof(env));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _authenticodeVerifier = authenticodeVerifier ?? new WindowsAuthenticodeVerifier();
     }
 
     public string BenchmarksDirectory => Path.Combine(_env.LocalAppData, "NvForge", "Benchmarks");
@@ -265,6 +269,39 @@ public sealed partial class PresentMonCaptureService
                 CommandPreview = commandPreview,
                 ErrorMessage = "Live PresentMon ETW capture requires Administrator privileges. Run NvForge as Administrator or import an existing CSV file.",
                 ErrorLocalizationKey = "Bench_ErrorAdminRequired"
+            };
+        }
+
+        if (_fileSystem.IsReparsePoint(exePath))
+        {
+            _logger.LogError(LogCategory, $"[SECURITY] Blocked live PresentMon launch: '{exePath}' is a reparse point.");
+            return new PresentMonCaptureResult
+            {
+                Succeeded = false,
+                BlockedByValidation = true,
+                OutputCsvPath = outputCsvPath,
+                CommandPreview = commandPreview,
+                ErrorMessage = "PresentMon executable cannot be a reparse point.",
+                ErrorLocalizationKey = "Bench_ErrorInvalidPresentMon"
+            };
+        }
+
+        AuthenticodeVerificationResult sigCheck = _authenticodeVerifier.VerifySignature(
+            exePath,
+            TrustedAuthenticodePublishers.IntelCorporation);
+        if (!sigCheck.IsValid)
+        {
+            _logger.LogError(
+                LogCategory,
+                $"[SECURITY] Blocked live PresentMon launch for '{exePath}': Authenticode verification failed ({sigCheck.FailureReason}).");
+            return new PresentMonCaptureResult
+            {
+                Succeeded = false,
+                BlockedByValidation = true,
+                OutputCsvPath = outputCsvPath,
+                CommandPreview = commandPreview,
+                ErrorMessage = $"PresentMon failed Intel Authenticode verification: {sigCheck.FailureReason}",
+                ErrorLocalizationKey = "Bench_ErrorInvalidPresentMon"
             };
         }
 

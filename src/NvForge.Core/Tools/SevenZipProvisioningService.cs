@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using NvForge.Core.Abstractions;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tools;
@@ -18,7 +19,6 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
 
     private const string LogCategory = "ToolProvisioning.7Zip";
     private const int BufferSizeBytes = 65536;
-    private const int MaxRedirects = 5;
 
     private readonly HttpClient _httpClient;
     private readonly ISystemCommandRunner _commandRunner;
@@ -26,6 +26,7 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
     private readonly IDiagnosticLogger _logger;
     private readonly string _downloadUrl;
     private readonly string _expectedSha256;
+    private readonly TimeSpan _readIdleTimeout;
 
     public SevenZipProvisioningService(
         HttpClient httpClient,
@@ -33,7 +34,8 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
         IEnvironmentPathProvider env,
         IDiagnosticLogger logger,
         string? downloadUrlOverride = null,
-        string? expectedSha256Override = null)
+        string? expectedSha256Override = null,
+        TimeSpan? readIdleTimeout = null)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _commandRunner = commandRunner ?? throw new ArgumentNullException(nameof(commandRunner));
@@ -43,6 +45,9 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
         _expectedSha256 = string.IsNullOrWhiteSpace(expectedSha256Override)
             ? PinnedSha256
             : expectedSha256Override.Trim().ToLowerInvariant();
+        _readIdleTimeout = readIdleTimeout is { TotalMilliseconds: > 0 }
+            ? readIdleTimeout.Value
+            : SafeHttpHelper.DefaultStreamReadIdleTimeout;
     }
 
     public string ToolsDirectory => Path.Combine(_env.LocalAppData, "NvForge", "Tools", "7-Zip");
@@ -122,12 +127,24 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
         HttpResponseMessage? response = null;
         try
         {
-            (response, Uri finalUri, ToolSecurityValidationResult? redirectFailure) =
-                await SendWithValidatedRedirectsAsync(validatedUri, cancellationToken).ConfigureAwait(false);
+            SafeHttpHelper.SafeHttpSendResult sendResult = await SafeHttpHelper.SendWithValidatedRedirectsAsync(
+                _httpClient,
+                validatedUri,
+                (currentUri, location) =>
+                {
+                    ToolSecurityValidationResult check = ExternalToolSecurityPolicy.ValidateSevenZipRedirect(currentUri, location);
+                    return (check.IsValid, check.ValidatedUri, check.FailureReason);
+                },
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken,
+                requestTimeout: _readIdleTimeout).ConfigureAwait(false);
 
-            if (redirectFailure is not null)
+            response = sendResult.Response;
+            Uri finalUri = sendResult.FinalUri;
+
+            if (sendResult.SecurityFailureReason is not null)
             {
-                _logger.LogError(LogCategory, $"[SECURITY] Blocked 7-Zip redirect: {redirectFailure.FailureReason}");
+                _logger.LogError(LogCategory, $"[SECURITY] Blocked 7-Zip redirect: {sendResult.SecurityFailureReason}");
                 return new ToolProvisioningResult
                 {
                     Succeeded = false,
@@ -136,11 +153,11 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
                     DownloadUrl = validatedUri.AbsoluteUri,
                     ExpectedSha256 = _expectedSha256,
                     ErrorLocalizationKey = "ToolDl_ErrorSecurityBlocked",
-                    ErrorMessage = redirectFailure.FailureReason ?? "Redirect left the 7-Zip allowlist."
+                    ErrorMessage = sendResult.SecurityFailureReason
                 };
             }
 
-            if (response is null)
+            if (sendResult.TooManyRedirects || response is null)
             {
                 return new ToolProvisioningResult
                 {
@@ -206,7 +223,11 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
                 byte[] buffer = new byte[BufferSizeBytes];
                 while (true)
                 {
-                    int read = await contentStream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false);
+                    int read = await SafeHttpHelper.ReadChunkWithIdleTimeoutAsync(
+                        contentStream,
+                        buffer.AsMemory(0, buffer.Length),
+                        _readIdleTimeout,
+                        cancellationToken).ConfigureAwait(false);
                     if (read <= 0)
                     {
                         break;
@@ -271,7 +292,7 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
 
             string targetDirArg = $"TARGETDIR={extractDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)}";
             CommandExecutionResult msiResult = await _commandRunner.RunAsync(
-                "msiexec.exe",
+                WindowsSystemPaths.MsiExec,
                 ["/a", msiPath, "/qn", targetDirArg],
                 timeout: TimeSpan.FromSeconds(120),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -328,7 +349,7 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
                 ExpectedSha256 = _expectedSha256
             };
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             _logger.LogInfo(LogCategory, "7-Zip provisioning cancelled by user.");
             return new ToolProvisioningResult
@@ -340,6 +361,20 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
                 ExpectedSha256 = _expectedSha256,
                 ErrorLocalizationKey = "ToolDl_Cancelled",
                 ErrorMessage = "Download cancelled."
+            };
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            _logger.LogWarning(LogCategory, $"7-Zip download timed out: {ex.Message}");
+            return new ToolProvisioningResult
+            {
+                Succeeded = false,
+                WasCancelled = false,
+                Version = PinnedVersion,
+                DownloadUrl = validatedUri.AbsoluteUri,
+                ExpectedSha256 = _expectedSha256,
+                ErrorLocalizationKey = "ToolDl_ErrorOffline",
+                ErrorMessage = $"Download timed out: {ex.Message}"
             };
         }
         catch (HttpRequestException ex)
@@ -375,40 +410,6 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
             TryDeleteFileQuietly(msiPath);
             TryDeleteDirectoryQuietly(extractDir);
         }
-    }
-
-    private async Task<(HttpResponseMessage? Response, Uri FinalUri, ToolSecurityValidationResult? SecurityFailure)>
-        SendWithValidatedRedirectsAsync(Uri initialUri, CancellationToken cancellationToken)
-    {
-        Uri currentUri = initialUri;
-        for (int hop = 0; hop <= MaxRedirects; hop++)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
-            HttpResponseMessage response = await _httpClient
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false);
-
-            int status = (int)response.StatusCode;
-            if (status is 301 or 302 or 303 or 307 or 308)
-            {
-                Uri? location = response.Headers.Location;
-                response.Dispose();
-
-                ToolSecurityValidationResult redirectCheck =
-                    ExternalToolSecurityPolicy.ValidateSevenZipRedirect(currentUri, location);
-                if (!redirectCheck.IsValid || redirectCheck.ValidatedUri is null)
-                {
-                    return (null, currentUri, redirectCheck);
-                }
-
-                currentUri = redirectCheck.ValidatedUri;
-                continue;
-            }
-
-            return (response, currentUri, null);
-        }
-
-        return (null, currentUri, null);
     }
 
     private static string? FindFileRecursive(string rootDirectory, string fileName)

@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
 using NvForge.Core.Abstractions;
 using NvForge.Core.DriverCatalog;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
@@ -703,7 +704,10 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     private void OpenMsconfig()
     {
-        bool launched = _shellLauncher.LaunchProcess("msconfig.exe", Array.Empty<string>());
+        bool launched = _shellLauncher.LaunchProcess(
+            WindowsSystemPaths.MsConfig,
+            Array.Empty<string>(),
+            runAsAdmin: true);
         if (launched)
         {
             _logger.LogInfo("NvPurge", "Opened System Configuration (msconfig.exe) for Safe Boot setup.");
@@ -769,7 +773,16 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
         if (dialog.ShowDialog() == true)
         {
-            SevenZipPath = dialog.FileName;
+            (bool valid, string? error) = DriverStripperService.ValidateSevenZipPath(dialog.FileName);
+            if (!valid)
+            {
+                IsSevenZipDetected = false;
+                SetStripperRawStatus(error ?? "Invalid 7-Zip executable path.", isError: true);
+                _logger.LogError("DriverStripper", $"[SECURITY] Rejected 7-Zip selection '{dialog.FileName}': {error}");
+                return;
+            }
+
+            SevenZipPath = dialog.FileName.Trim();
             IsSevenZipDetected = true;
             SaveSevenZipPathSetting(SevenZipPath);
             _logger.LogInfo("DriverStripper", $"Selected 7-Zip executable: '{SevenZipPath}'.");
@@ -1032,6 +1045,15 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     {
         if (!CanLaunchSetupExe)
         {
+            return;
+        }
+
+        AuthenticodeVerificationResult sigCheck = _stripperService.VerifySetupExecutableSignature(BuiltSetupExePath);
+        if (!sigCheck.IsValid)
+        {
+            string msg = $"Blocked launching untrusted setup.exe: {sigCheck.FailureReason}";
+            _logger.LogError("DriverStripper", $"[SECURITY] {msg}");
+            SetStripperRawStatus(msg, isError: true);
             return;
         }
 

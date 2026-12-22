@@ -236,15 +236,33 @@ public sealed class NativeNvmlClient : INvmlClient
                 }
 
                 NvmlFanControlPolicy? policy = null;
-                if (_getFanControlPolicyV2 is not null &&
-                    _getFanControlPolicyV2(device, 0, out uint policyRaw) == NvmlSuccess)
+                if (_getFanControlPolicyV2 is not null)
                 {
-                    policy = policyRaw switch
+                    uint fansToInspect = fanCount is > 0 ? fanCount.Value : 1;
+                    bool sawAuto = false;
+                    bool sawManual = false;
+                    for (uint fi = 0; fi < fansToInspect; fi++)
                     {
-                        0 => NvmlFanControlPolicy.Auto,
-                        1 => NvmlFanControlPolicy.Manual,
-                        _ => NvmlFanControlPolicy.Unknown
-                    };
+                        if (_getFanControlPolicyV2(device, fi, out uint policyRaw) == NvmlSuccess)
+                        {
+                            if (policyRaw == 1)
+                            {
+                                sawManual = true;
+                                break;
+                            }
+
+                            if (policyRaw == 0)
+                            {
+                                sawAuto = true;
+                            }
+                        }
+                    }
+
+                    policy = sawManual
+                        ? NvmlFanControlPolicy.Manual
+                        : sawAuto
+                            ? NvmlFanControlPolicy.Auto
+                            : NvmlFanControlPolicy.Unknown;
                 }
 
                 uint? slowdownTemp = ReadOptionalIndexedUInt(_getTemperatureThreshold, device, NvmlTemperatureThresholdSlowdown);
@@ -459,6 +477,7 @@ public sealed class NativeNvmlClient : INvmlClient
 
         if (_init is null || _shutdown is null || _getHandleByIndex is null)
         {
+            ReleaseLibraryHandle();
             errorMessage = "Core NVML exports (nvmlInit_v2, nvmlShutdown, nvmlDeviceGetHandleByIndex_v2) could not be resolved.";
             return false;
         }
@@ -468,6 +487,7 @@ public sealed class NativeNvmlClient : INvmlClient
             int status = _init();
             if (status != NvmlSuccess)
             {
+                ReleaseLibraryHandle();
                 errorMessage = $"nvmlInit_v2 returned status {status}.";
                 return false;
             }
@@ -478,19 +498,37 @@ public sealed class NativeNvmlClient : INvmlClient
         }
         catch (Exception ex)
         {
+            ReleaseLibraryHandle();
             errorMessage = ex.Message;
             return false;
         }
     }
 
+    private void ReleaseLibraryHandle()
+    {
+        if (_libraryHandle != nint.Zero)
+        {
+            NativeLibrary.Free(_libraryHandle);
+            _libraryHandle = nint.Zero;
+        }
+
+        _loadedPath = string.Empty;
+    }
+
     private static bool TryLoadNvmlLibrary(out nint handle, out string loadedPath)
     {
-        string[] candidates =
-        [
-            Path.Combine(Environment.SystemDirectory, "nvml.dll"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NVIDIA Corporation", "NVSMI", "nvml.dll"),
-            "nvml.dll"
-        ];
+        var candidates = new List<string>(2);
+        string systemDir = Environment.SystemDirectory;
+        if (!string.IsNullOrWhiteSpace(systemDir) && Path.IsPathRooted(systemDir))
+        {
+            candidates.Add(Path.Combine(systemDir, "nvml.dll"));
+        }
+
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (!string.IsNullOrWhiteSpace(programFiles) && Path.IsPathRooted(programFiles))
+        {
+            candidates.Add(Path.Combine(programFiles, "NVIDIA Corporation", "NVSMI", "nvml.dll"));
+        }
 
         foreach (string candidate in candidates)
         {

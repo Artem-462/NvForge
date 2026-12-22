@@ -69,7 +69,7 @@ public sealed partial class WindowsServiceOperator : IServiceOperator
         }
 
         CommandExecutionResult result = await _commandRunner.RunAsync(
-            "sc.exe",
+            WindowsSystemPaths.Sc,
             ["start", serviceName],
             timeout: timeout,
             cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -100,7 +100,7 @@ public sealed partial class WindowsServiceOperator : IServiceOperator
         }
 
         CommandExecutionResult result = await _commandRunner.RunAsync(
-            "sc.exe",
+            WindowsSystemPaths.Sc,
             ["stop", serviceName],
             timeout: timeout,
             cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -153,7 +153,7 @@ public sealed partial class WindowsServiceOperator : IServiceOperator
         }
 
         CommandExecutionResult result = await _commandRunner.RunAsync(
-            "sc.exe",
+            WindowsSystemPaths.Sc,
             ["config", serviceName, "start=", scMode],
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -168,7 +168,7 @@ public sealed partial class WindowsServiceOperator : IServiceOperator
         }
 
         CommandExecutionResult result = await _commandRunner.RunAsync(
-            "sc.exe",
+            WindowsSystemPaths.Sc,
             ["delete", serviceName],
             cancellationToken: cancellationToken).ConfigureAwait(false);
 

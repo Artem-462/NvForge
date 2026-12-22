@@ -196,10 +196,18 @@ public sealed class DriverStripperServiceTests : IDisposable
             return new CommandExecutionResult(0, string.Empty, string.Empty);
         });
 
-        var service = new DriverStripperService(cmdRunner, spyFs, _env, new DiagnosticLogger());
+        var service = new DriverStripperService(
+            cmdRunner,
+            spyFs,
+            _env,
+            new DiagnosticLogger(),
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation));
 
         DriverInstallerInspectionResult inspection = await service.InspectInstallerAsync(fakeInstaller, fakeSevenZip);
         Assert.True(inspection.Succeeded);
+        Assert.Contains(cmdRunner.Invocations[0].Args, a => a == "--");
+        int dashDashIdx = cmdRunner.Invocations[0].Args.ToList().IndexOf("--");
+        Assert.Equal(fakeInstaller, cmdRunner.Invocations[0].Args[dashDashIdx + 1]);
         Assert.Contains(inspection.Components, c => c.Name == "Display.Driver" && c.IsMandatory);
         Assert.Contains(inspection.Components, c => c.Name == "PhysX" && c.Category == StripperComponentCategory.Optional);
         Assert.Contains(inspection.Components, c => c.Name == "NvTelemetry" && c.Category == StripperComponentCategory.AutoStripped);
@@ -235,10 +243,229 @@ public sealed class DriverStripperServiceTests : IDisposable
         Assert.True(liveResult.Succeeded);
         Assert.False(liveResult.WasDryRun);
         Assert.StartsWith(_env.TempDirectory, liveResult.OutputDirectory, StringComparison.OrdinalIgnoreCase);
+        Assert.Matches(@"^NvForge_CleanInstall_\d{8}_\d{6}_[0-9a-f]{12}$", Path.GetFileName(liveResult.OutputDirectory));
+
+        IReadOnlyList<string> extractArgs = cmdRunner.Invocations.Last().Args;
+        int extractDashDash = extractArgs.ToList().IndexOf("--");
+        Assert.True(extractDashDash > 0);
+        Assert.Equal(fakeInstaller, extractArgs[extractDashDash + 1]);
 
         string writtenCfg = File.ReadAllText(Path.Combine(liveResult.OutputDirectory, "setup.cfg"));
         Assert.DoesNotContain("NvTelemetry", writtenCfg, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("EulaHtmlFile", writtenCfg, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Display.Driver", writtenCfg, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\7z.exe")]
+    [InlineData(@"C:\Tools\7zr.exe")]
+    [InlineData(@"C:\Windows\System32\cmd.exe")]
+    [InlineData("relative\\7z.exe")]
+    public void ValidateSevenZipPath_RejectsUncMissingAndUnexpectedBinaries(string candidate)
+    {
+        (bool isValid, _) = DriverStripperService.ValidateSevenZipPath(candidate, _ => true);
+        Assert.False(isValid);
+    }
+
+    [Fact]
+    public void ParseSevenZipSltOutput_IgnoresHeaderAndRejectsTraversalAndSymlinks()
+    {
+        const string validWithHeader = """
+            7-Zip 26.06 (x64)
+
+            Listing archive: C:\Downloads\582.80.exe
+
+            --
+            Path = C:\Downloads\582.80.exe
+            Type = 7z
+
+            ----------
+            Path = setup.exe
+            Attributes = A
+
+            Path = Display.Driver\nvlddmkm.sy_
+            Attributes = A
+            """;
+
+        DriverStripperService.SevenZipSltParseResult ok = DriverStripperService.ParseSevenZipSltOutput(validWithHeader);
+        Assert.True(ok.IsValid);
+        Assert.Equal(["Display.Driver"], ok.TopLevelDirectories);
+        Assert.Equal(["setup.exe"], ok.RootFiles);
+
+        string[] maliciousOutputs =
+        [
+            "----------\nPath = ..\\evil.dll\nAttributes = A",
+            "----------\nPath = \\Windows\\System32\\evil.dll\nAttributes = A",
+            "----------\nPath = C:\\Windows\\evil.dll\nAttributes = A",
+            "----------\nPath = Display.Driver\\link.dll\nAttributes = AL",
+            "----------\nPath = Display.Driver\\link.dll\nAttributes = D...L",
+            "----------\nPath = Display.Driver\\link.dll\nAttributes = _ lrwxrwxrwx",
+            "----------\nPath = Display.Driver\\link.dll\nSymbolic Link = C:\\Windows\\System32\\cmd.exe",
+            "----------\nPath = Display.Driver\\reparse\nAttributes = Reparse Point"
+        ];
+
+        foreach (string sample in maliciousOutputs)
+        {
+            DriverStripperService.SevenZipSltParseResult bad = DriverStripperService.ParseSevenZipSltOutput(sample);
+            Assert.False(bad.IsValid);
+            Assert.False(string.IsNullOrWhiteSpace(bad.SecurityViolation));
+        }
+    }
+
+    [Theory]
+    [InlineData("-badmodule")]
+    [InlineData("@response.txt")]
+    [InlineData("..\\escape")]
+    [InlineData("dir/sub")]
+    public async Task BuildCleanInstallerAsync_RejectsUnsafeModuleNamesWithoutRunningSevenZip(string badModule)
+    {
+        string fakeInstaller = Path.Combine(_sandboxRoot, "driver.exe");
+        string fakeSevenZip = Path.Combine(_sandboxRoot, "7z.exe");
+        File.WriteAllText(fakeInstaller, "stub");
+        File.WriteAllText(fakeSevenZip, "stub");
+
+        var cmdRunner = new FakeCommandRunner();
+        var logger = new DiagnosticLogger();
+        var service = new DriverStripperService(
+            cmdRunner,
+            new WindowsFileSystemOperator(),
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation));
+
+        DriverStripperBuildResult result = await service.BuildCleanInstallerAsync(new DriverStripperBuildRequest
+        {
+            InstallerExePath = fakeInstaller,
+            SevenZipPath = fakeSevenZip,
+            Components =
+            [
+                new DriverStripperComponent(badModule, StripperComponentCategory.Optional, IsDirectory: true, IsMandatory: false, CanToggle: true)
+                {
+                    IsSelected = true
+                }
+            ],
+            RootFiles = ["setup.exe"],
+            IsDryRun = false
+        });
+
+        Assert.False(result.Succeeded);
+        Assert.Empty(cmdRunner.Invocations);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SanitizeSetupCfgXml_ProhibitsDtdEntities()
+    {
+        const string xxe = """
+            <!DOCTYPE foo [<!ENTITY xxe "boom">]>
+            <setup><file name="&xxe;" /></setup>
+            """;
+
+        Assert.Throws<System.Xml.XmlException>(() =>
+            DriverStripperService.SanitizeSetupCfgXml(xxe, new HashSet<string>()));
+    }
+
+    [Fact]
+    public void SanitizeSetupCfgXml_RejectsOversizedPayloadAbove2Mb()
+    {
+        string oversized = "<setup>" + new string('a', (int)DriverStripperService.MaxSetupCfgBytes + 64) + "</setup>";
+        Assert.Throws<InvalidDataException>(() =>
+            DriverStripperService.SanitizeSetupCfgXml(oversized, new HashSet<string>()));
+    }
+
+    [Fact]
+    public async Task BuildCleanInstallerAsync_RejectsOversizedExtractedSetupCfg()
+    {
+        string fakeInstaller = Path.Combine(_sandboxRoot, "driver.exe");
+        string fakeSevenZip = Path.Combine(_sandboxRoot, "7z.exe");
+        File.WriteAllText(fakeInstaller, "stub");
+        File.WriteAllText(fakeSevenZip, "stub");
+
+        var cmdRunner = new FakeCommandRunner(resultFactory: (_, args) =>
+        {
+            if (args[0] == "l")
+            {
+                return new CommandExecutionResult(0, "----------\nPath = setup.cfg\nAttributes = A\n", string.Empty);
+            }
+
+            string? outArg = args.FirstOrDefault(a => a.StartsWith("-o", StringComparison.Ordinal));
+            if (outArg is not null)
+            {
+                string outDir = outArg[2..];
+                Directory.CreateDirectory(outDir);
+                using var fs = new FileStream(Path.Combine(outDir, "setup.cfg"), FileMode.Create, FileAccess.Write);
+                fs.SetLength(DriverStripperService.MaxSetupCfgBytes + 1024);
+            }
+
+            return new CommandExecutionResult(0, string.Empty, string.Empty);
+        });
+
+        var logger = new DiagnosticLogger();
+        var service = new DriverStripperService(
+            cmdRunner,
+            new WindowsFileSystemOperator(),
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation));
+
+        DriverStripperBuildResult result = await service.BuildCleanInstallerAsync(new DriverStripperBuildRequest
+        {
+            InstallerExePath = fakeInstaller,
+            SevenZipPath = fakeSevenZip,
+            Components = [],
+            RootFiles = ["setup.cfg"],
+            IsDryRun = false
+        });
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task BuildCleanInstallerAsync_RejectsUnsignedExtractedSetupExe()
+    {
+        string fakeInstaller = Path.Combine(_sandboxRoot, "driver.exe");
+        string fakeSevenZip = Path.Combine(_sandboxRoot, "7z.exe");
+        File.WriteAllText(fakeInstaller, "stub");
+        File.WriteAllText(fakeSevenZip, "stub");
+
+        var cmdRunner = new FakeCommandRunner(resultFactory: (_, args) =>
+        {
+            if (args[0] == "l")
+            {
+                return new CommandExecutionResult(0, "----------\nPath = setup.exe\nAttributes = A\n", string.Empty);
+            }
+
+            string? outArg = args.FirstOrDefault(a => a.StartsWith("-o", StringComparison.Ordinal));
+            if (outArg is not null)
+            {
+                string outDir = outArg[2..];
+                Directory.CreateDirectory(outDir);
+                File.WriteAllText(Path.Combine(outDir, "setup.exe"), "unsigned-setup");
+            }
+
+            return new CommandExecutionResult(0, string.Empty, string.Empty);
+        });
+
+        var logger = new DiagnosticLogger();
+        var service = new DriverStripperService(
+            cmdRunner,
+            new WindowsFileSystemOperator(),
+            _env,
+            logger,
+            new FakeAuthenticodeVerifier(shouldSucceed: false, failureReason: "Untrusted setup.exe"));
+
+        DriverStripperBuildResult result = await service.BuildCleanInstallerAsync(new DriverStripperBuildRequest
+        {
+            InstallerExePath = fakeInstaller,
+            SevenZipPath = fakeSevenZip,
+            Components = [],
+            RootFiles = ["setup.exe"],
+            IsDryRun = false
+        });
+
+        Assert.False(result.Succeeded);
+        Assert.False(File.Exists(result.SetupExePath));
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
     }
 }
