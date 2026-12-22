@@ -68,13 +68,11 @@ The app starts unprivileged (`asInvoker`) with **Dry-Run Mode** enabled by defau
 
 All official binaries are built from this repository by [`.github/workflows/release.yml`](.github/workflows/release.yml). You can inspect the code or build locally from source below.
 
-### Release v0.5.0 Verification
+### Release v0.5.1 Verification
 
-- **File:** `NvForge.exe` (`74,764,447` bytes)
-- **SHA-256:** `494638c6bf6e37cdb5a03bc8cbc8cf9b4a8841a0c994f08e8fa871a92376b2f9`
-- **VirusTotal:** [0/68 detections](https://www.virustotal.com/gui/file/494638c6bf6e37cdb5a03bc8cbc8cf9b4a8841a0c994f08e8fa871a92376b2f9)
-
-![VirusTotal Report v0.5.0](docs/screenshots/virustotal_v0.5.0.png)
+- **File:** `NvForge.exe` (`74,799,605` bytes)
+- **SHA-256:** `4c1f244a5fa42fca84d6163943ae0dac80c7836c3e950ae14c1ce027d10ee16c`
+- **VirusTotal:** [1/70 detections](https://www.virustotal.com/gui/file/4c1f244a5fa42fca84d6163943ae0dac80c7836c3e950ae14c1ce027d10ee16c) — single heuristic false positive from `Bkav Pro` (`W32.Malware.5B742C8E`) on the unsigned `.NET 8` single-file binary; 69/70 engines report clean (including Microsoft Defender, BitDefender, Kaspersky, ESET-NOD32, CrowdStrike Falcon, and Malwarebytes).
 
 Each GitHub Release on the [Releases page](https://github.com/Artem-462/NvForge/releases) includes a `SHA256SUMS.txt` file. Verify a downloaded binary locally with PowerShell:
 
