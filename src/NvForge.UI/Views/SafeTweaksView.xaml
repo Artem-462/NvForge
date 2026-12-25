@@ -157,7 +157,7 @@
 
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <ui:ProgressRing IsIndeterminate="True"
+                                <ui:ProgressRing IsIndeterminate="{Binding IsBusy}"
                                                  Width="20"
                                                  Height="20"
                                                  Margin="0,0,10,0"
@@ -302,7 +302,8 @@
 
                             <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                 <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
-                                    <TextBlock Text="{loc:Loc Tweaks_Msi_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tweaks_Msi_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="HelpToggle_Msi" Style="{StaticResource NvHelpToggleStyle}" Margin="0,0,10,0" ToolTip="{loc:Loc Help_ToggleTooltip}" />
                                     <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
                                     <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
                                     <Border CornerRadius="3" Padding="5,1" Margin="0,0,6,0" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
@@ -336,6 +337,16 @@
                             </StackPanel>
                         </Grid>
 
+                        <Border CornerRadius="5"
+                                Padding="10,7"
+                                Margin="0,0,0,8"
+                                Background="{DynamicResource NvCardInsetBrush}"
+                                BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                BorderThickness="2,0,0,0"
+                                Visibility="{Binding IsChecked, ElementName=HelpToggle_Msi, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{loc:Loc Tweaks_Help_Msi}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </Border>
+
                         <ItemsControl ItemsSource="{Binding DetectedNvidiaMsiDevices}"
                                       Visibility="{Binding HasNvidiaMsiDevices, Converter={StaticResource BoolToVis}}">
                             <ItemsControl.ItemTemplate>
@@ -365,107 +376,152 @@
 
                 <!-- Card 2: Multi-Plane Overlay (MPO) -->
                 <ui:Card Margin="0,0,0,12">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc Tweaks_Mpo_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Border CornerRadius="3" Padding="5,1" Margin="0,0,6,0" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{loc:Loc Badge_Admin}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
-                                </Border>
-                                <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{loc:Loc Badge_RebootRequired}" FontSize="10" Foreground="{DynamicResource NvStatusInfoBrush}" FontWeight="SemiBold" />
-                                </Border>
-                            </WrapPanel>
-                            <TextBlock Text="{loc:Loc Tweaks_Mpo_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
-                        </StackPanel>
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tweaks_Mpo_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="HelpToggle_Mpo" Style="{StaticResource NvHelpToggleStyle}" Margin="0,0,10,0" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                    <Border CornerRadius="3" Padding="5,1" Margin="0,0,6,0" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc Badge_Admin}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
+                                    </Border>
+                                    <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc Badge_RebootRequired}" FontSize="10" Foreground="{DynamicResource NvStatusInfoBrush}" FontWeight="SemiBold" />
+                                    </Border>
+                                </WrapPanel>
+                                <TextBlock Text="{loc:Loc Tweaks_Mpo_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
 
-                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                <TextBlock Text="{Binding CurrentMpoDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                    <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding CurrentMpoDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock Text="{loc:Loc Tweaks_Mpo_DisableLabel}" FontSize="12" Opacity="0.85" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <ui:ToggleSwitch IsChecked="{Binding TargetDisableMpo, Mode=TwoWay}" />
+                                </StackPanel>
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <TextBlock Text="{loc:Loc Tweaks_Mpo_DisableLabel}" FontSize="12" Opacity="0.85" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                <ui:ToggleSwitch IsChecked="{Binding TargetDisableMpo, Mode=TwoWay}" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Grid>
+                        </Grid>
+
+                        <Border CornerRadius="5"
+                                Padding="10,7"
+                                Margin="0,8,0,0"
+                                Background="{DynamicResource NvCardInsetBrush}"
+                                BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                BorderThickness="2,0,0,0"
+                                Visibility="{Binding IsChecked, ElementName=HelpToggle_Mpo, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{loc:Loc Tweaks_Help_Mpo}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
                 </ui:Card>
 
                 <!-- Card 3: HAGS -->
                 <ui:Card Margin="0,0,0,12">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc Tweaks_Hags_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusWarnBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{loc:Loc Tweaks_Risk_Medium}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Border CornerRadius="3" Padding="5,1" Margin="0,0,6,0" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{loc:Loc Badge_Admin}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
-                                </Border>
-                                <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{loc:Loc Badge_RebootRequired}" FontSize="10" Foreground="{DynamicResource NvStatusInfoBrush}" FontWeight="SemiBold" />
-                                </Border>
-                            </WrapPanel>
-                            <TextBlock Text="{loc:Loc Tweaks_Hags_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
-                        </StackPanel>
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tweaks_Hags_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="HelpToggle_Hags" Style="{StaticResource NvHelpToggleStyle}" Margin="0,0,10,0" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusWarnBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tweaks_Risk_Medium}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                    <Border CornerRadius="3" Padding="5,1" Margin="0,0,6,0" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc Badge_Admin}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
+                                    </Border>
+                                    <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc Badge_RebootRequired}" FontSize="10" Foreground="{DynamicResource NvStatusInfoBrush}" FontWeight="SemiBold" />
+                                    </Border>
+                                </WrapPanel>
+                                <TextBlock Text="{loc:Loc Tweaks_Hags_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding HagsArchitectureHint}"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource NvStatusInfoBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0"
+                                           Visibility="{Binding HasHagsArchitectureHint, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
 
-                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                <TextBlock Text="{Binding CurrentHagsDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                    <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding CurrentHagsDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock Text="{loc:Loc Tweaks_EnableLabel}" FontSize="12" Opacity="0.85" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <ui:ToggleSwitch IsChecked="{Binding TargetEnableHags, Mode=TwoWay}" />
+                                </StackPanel>
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <TextBlock Text="{loc:Loc Tweaks_EnableLabel}" FontSize="12" Opacity="0.85" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                <ui:ToggleSwitch IsChecked="{Binding TargetEnableHags, Mode=TwoWay}" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Grid>
+                        </Grid>
+
+                        <Border CornerRadius="5"
+                                Padding="10,7"
+                                Margin="0,8,0,0"
+                                Background="{DynamicResource NvCardInsetBrush}"
+                                BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                BorderThickness="2,0,0,0"
+                                Visibility="{Binding IsChecked, ElementName=HelpToggle_Hags, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{loc:Loc Tweaks_Help_Hags}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
                 </ui:Card>
 
                 <!-- Card 4: NVIDIA Telemetry Opt-Out -->
                 <ui:Card Margin="0,0,0,20">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc Tweaks_Telemetry_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{loc:Loc Badge_Admin}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
-                                </Border>
-                            </WrapPanel>
-                            <TextBlock Text="{loc:Loc Tweaks_Telemetry_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
-                        </StackPanel>
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tweaks_Telemetry_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="HelpToggle_Telemetry" Style="{StaticResource NvHelpToggleStyle}" Margin="0,0,10,0" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                    <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc Badge_Admin}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
+                                    </Border>
+                                </WrapPanel>
+                                <TextBlock Text="{loc:Loc Tweaks_Telemetry_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
 
-                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                <TextBlock Text="{Binding CurrentTelemetryDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                    <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding CurrentTelemetryDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock Text="{loc:Loc Tweaks_Telemetry_DisableLabel}" FontSize="12" Opacity="0.85" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <ui:ToggleSwitch IsChecked="{Binding TargetDisableTelemetry, Mode=TwoWay}" />
+                                </StackPanel>
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <TextBlock Text="{loc:Loc Tweaks_Telemetry_DisableLabel}" FontSize="12" Opacity="0.85" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                <ui:ToggleSwitch IsChecked="{Binding TargetDisableTelemetry, Mode=TwoWay}" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Grid>
+                        </Grid>
+
+                        <Border CornerRadius="5"
+                                Padding="10,7"
+                                Margin="0,8,0,0"
+                                Background="{DynamicResource NvCardInsetBrush}"
+                                BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                BorderThickness="2,0,0,0"
+                                Visibility="{Binding IsChecked, ElementName=HelpToggle_Telemetry, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{loc:Loc Tweaks_Help_Telemetry}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
                 </ui:Card>
 
                 <!-- Section 2: Native NVAPI Global Driver Profile -->
@@ -486,154 +542,206 @@
 
                 <!-- Card 5: Low Latency Mode -->
                 <ui:Card Margin="0,0,0,12">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc Tweaks_LowLatency_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
-                            </WrapPanel>
-                            <TextBlock Text="{loc:Loc Tweaks_LowLatency_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                <TextBlock Text="{Binding CurrentLowLatencyDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tweaks_LowLatency_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="HelpToggle_LowLatency" Style="{StaticResource NvHelpToggleStyle}" Margin="0,0,10,0" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
+                                </WrapPanel>
+                                <TextBlock Text="{loc:Loc Tweaks_LowLatency_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ComboBox MinWidth="260"
-                                      IsEnabled="{Binding IsNvApiAvailable}"
-                                      ItemsSource="{Binding LowLatencyOptions}"
-                                      DisplayMemberPath="Label"
-                                      SelectedValuePath="Value"
-                                      SelectedValue="{Binding SelectedLowLatencyMode, Mode=TwoWay}" />
-                        </StackPanel>
-                    </Grid>
+
+                            <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                    <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding CurrentLowLatencyDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <ComboBox MinWidth="260"
+                                          IsEnabled="{Binding IsNvApiAvailable}"
+                                          ItemsSource="{Binding LowLatencyOptions}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Value"
+                                          SelectedValue="{Binding SelectedLowLatencyMode, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border CornerRadius="5"
+                                Padding="10,7"
+                                Margin="0,8,0,0"
+                                Background="{DynamicResource NvCardInsetBrush}"
+                                BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                BorderThickness="2,0,0,0"
+                                Visibility="{Binding IsChecked, ElementName=HelpToggle_LowLatency, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{loc:Loc Tweaks_Help_LowLatency}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
                 </ui:Card>
 
                 <!-- Card 6: Frame Rate Limiter V3 -->
                 <ui:Card Margin="0,0,0,12">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc Tweaks_FpsLimit_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
-                            </WrapPanel>
-                            <TextBlock Text="{loc:Loc Tweaks_FpsLimit_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tweaks_FpsLimit_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="HelpToggle_FpsLimit" Style="{StaticResource NvHelpToggleStyle}" Margin="0,0,10,0" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
+                                </WrapPanel>
+                                <TextBlock Text="{loc:Loc Tweaks_FpsLimit_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
 
-                            <!-- Quick Chips -->
-                            <WrapPanel IsEnabled="{Binding IsNvApiAvailable}">
-                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="0" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
-                                    <TextBlock Text="{loc:Loc Tweaks_Opt_Off}" FontSize="11.5" />
-                                </ui:Button>
-                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="60" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
-                                    <TextBlock Text="60" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
-                                </ui:Button>
-                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="120" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
-                                    <TextBlock Text="120" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
-                                </ui:Button>
-                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="141" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
-                                    <TextBlock Text="141" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
-                                </ui:Button>
-                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="144" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
-                                    <TextBlock Text="144" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
-                                </ui:Button>
-                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="162" Appearance="Secondary" Padding="9,4" Margin="0,0,0,4">
-                                    <TextBlock Text="162" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
-                                </ui:Button>
-                            </WrapPanel>
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                <TextBlock Text="{Binding CurrentFpsLimitDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                <!-- Quick Chips -->
+                                <WrapPanel IsEnabled="{Binding IsNvApiAvailable}">
+                                    <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="0" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
+                                        <TextBlock Text="{loc:Loc Tweaks_Opt_Off}" FontSize="11.5" />
+                                    </ui:Button>
+                                    <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="60" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
+                                        <TextBlock Text="60" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                    </ui:Button>
+                                    <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="120" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
+                                        <TextBlock Text="120" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                    </ui:Button>
+                                    <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="141" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
+                                        <TextBlock Text="141" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                    </ui:Button>
+                                    <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="144" Appearance="Secondary" Padding="9,4" Margin="0,0,6,4">
+                                        <TextBlock Text="144" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                    </ui:Button>
+                                    <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="162" Appearance="Secondary" Padding="9,4" Margin="0,0,0,4">
+                                        <TextBlock Text="162" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                    </ui:Button>
+                                </WrapPanel>
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <TextBox Width="110"
-                                         IsEnabled="{Binding IsNvApiAvailable}"
-                                         Text="{Binding TargetFpsLimitText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         FontFamily="{StaticResource NvMonoFont}"
-                                         HorizontalContentAlignment="Right" />
-                                <TextBlock Text="FPS" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
+
+                            <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                    <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding CurrentFpsLimitDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBox Width="110"
+                                             IsEnabled="{Binding IsNvApiAvailable}"
+                                             Text="{Binding TargetFpsLimitText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             FontFamily="{StaticResource NvMonoFont}"
+                                             HorizontalContentAlignment="Right" />
+                                    <TextBlock Text="FPS" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                </StackPanel>
                             </StackPanel>
-                        </StackPanel>
-                    </Grid>
+                        </Grid>
+
+                        <Border CornerRadius="5"
+                                Padding="10,7"
+                                Margin="0,8,0,0"
+                                Background="{DynamicResource NvCardInsetBrush}"
+                                BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                BorderThickness="2,0,0,0"
+                                Visibility="{Binding IsChecked, ElementName=HelpToggle_FpsLimit, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{loc:Loc Tweaks_Help_FpsLimit}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
                 </ui:Card>
 
                 <!-- Card 7: Power Management Mode -->
                 <ui:Card Margin="0,0,0,12">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc Tweaks_Power_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusWarnBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{loc:Loc Tweaks_Risk_Medium}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
-                            </WrapPanel>
-                            <TextBlock Text="{loc:Loc Tweaks_Power_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                <TextBlock Text="{Binding CurrentPowerManagementDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tweaks_Power_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="HelpToggle_Power" Style="{StaticResource NvHelpToggleStyle}" Margin="0,0,10,0" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusWarnBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tweaks_Risk_Medium}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
+                                </WrapPanel>
+                                <TextBlock Text="{loc:Loc Tweaks_Power_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ComboBox MinWidth="260"
-                                      IsEnabled="{Binding IsNvApiAvailable}"
-                                      ItemsSource="{Binding PowerManagementOptions}"
-                                      DisplayMemberPath="Label"
-                                      SelectedValuePath="Value"
-                                      SelectedValue="{Binding SelectedPowerManagement, Mode=TwoWay}" />
-                        </StackPanel>
-                    </Grid>
+
+                            <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                    <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding CurrentPowerManagementDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <ComboBox MinWidth="260"
+                                          IsEnabled="{Binding IsNvApiAvailable}"
+                                          ItemsSource="{Binding PowerManagementOptions}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Value"
+                                          SelectedValue="{Binding SelectedPowerManagement, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border CornerRadius="5"
+                                Padding="10,7"
+                                Margin="0,8,0,0"
+                                Background="{DynamicResource NvCardInsetBrush}"
+                                BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                BorderThickness="2,0,0,0"
+                                Visibility="{Binding IsChecked, ElementName=HelpToggle_Power, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{loc:Loc Tweaks_Help_Power}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
                 </ui:Card>
 
                 <!-- Card 8: Shader Cache Size -->
                 <ui:Card>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                            <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc Tweaks_ShaderCache_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
-                            </WrapPanel>
-                            <TextBlock Text="{loc:Loc Tweaks_ShaderCache_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                <TextBlock Text="{Binding CurrentShaderCacheDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <WrapPanel Margin="0,0,0,4" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc Tweaks_ShaderCache_Title}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="HelpToggle_ShaderCache" Style="{StaticResource NvHelpToggleStyle}" Margin="0,0,10,0" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource NvStatusOkBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc Tweaks_Risk_Low}" FontSize="11" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" />
+                                </WrapPanel>
+                                <TextBlock Text="{loc:Loc Tweaks_ShaderCache_Desc}" FontSize="12.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ComboBox MinWidth="260"
-                                      IsEnabled="{Binding IsNvApiAvailable}"
-                                      ItemsSource="{Binding ShaderCacheOptions}"
-                                      DisplayMemberPath="Label"
-                                      SelectedValuePath="Value"
-                                      SelectedValue="{Binding SelectedShaderCacheSize, Mode=TwoWay}" />
-                        </StackPanel>
-                    </Grid>
+
+                            <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                    <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding CurrentShaderCacheDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <ComboBox MinWidth="260"
+                                          IsEnabled="{Binding IsNvApiAvailable}"
+                                          ItemsSource="{Binding ShaderCacheOptions}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Value"
+                                          SelectedValue="{Binding SelectedShaderCacheSize, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border CornerRadius="5"
+                                Padding="10,7"
+                                Margin="0,8,0,0"
+                                Background="{DynamicResource NvCardInsetBrush}"
+                                BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                BorderThickness="2,0,0,0"
+                                Visibility="{Binding IsChecked, ElementName=HelpToggle_ShaderCache, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{loc:Loc Tweaks_Help_ShaderCache}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
                 </ui:Card>
 
             </StackPanel>
@@ -755,7 +863,7 @@
                                        FontSize="11"
                                        Foreground="{DynamicResource NvTextMutedBrush}"
                                        VerticalAlignment="Center" />
-                            <ui:ProgressRing IsIndeterminate="True"
+                            <ui:ProgressRing IsIndeterminate="{Binding IsBusy}"
                                              Width="14"
                                              Height="14"
                                              HorizontalAlignment="Right"
@@ -769,6 +877,10 @@
                                  Background="Transparent"
                                  BorderThickness="0"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.CanContentScroll="True"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.VirtualizationMode="Recycling"
+                                 VirtualizingPanel.ScrollUnit="Pixel"
                                  Visibility="{Binding HasGames, Converter={StaticResource BoolToVis}}">
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem">
@@ -952,7 +1064,7 @@
                                         </StackPanel>
 
                                         <ui:ProgressRing Grid.Column="1"
-                                                         IsIndeterminate="True"
+                                                         IsIndeterminate="{Binding IsBusy}"
                                                          Width="18"
                                                          Height="18"
                                                          VerticalAlignment="Top"
@@ -1064,28 +1176,42 @@
                                     Background="{DynamicResource NvCardBrush}"
                                     BorderBrush="{DynamicResource NvBorderBrush}"
                                     BorderThickness="1">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                        <TextBlock Text="{loc:Loc Tweaks_Power_Title}" FontSize="14" FontWeight="SemiBold" />
-                                        <TextBlock Text="{loc:Loc GameProf_Power_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                            <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding CurrentPowerDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{loc:Loc Tweaks_Power_Title}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                <ToggleButton x:Name="GameHelpToggle_Power" Style="{StaticResource NvHelpToggleStyle}" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                            </StackPanel>
+                                            <TextBlock Text="{loc:Loc GameProf_Power_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
                                         </StackPanel>
-                                        <ComboBox MinWidth="290"
-                                                  IsEnabled="{Binding IsNvApiAvailable}"
-                                                  ItemsSource="{Binding PowerOptions}"
-                                                  DisplayMemberPath="Label"
-                                                  SelectedValuePath="Value"
-                                                  SelectedValue="{Binding SelectedPowerManagement, Mode=TwoWay}" />
-                                    </StackPanel>
-                                </Grid>
+                                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                                <TextBlock Text="{Binding CurrentPowerDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                            <ComboBox MinWidth="290"
+                                                      IsEnabled="{Binding IsNvApiAvailable}"
+                                                      ItemsSource="{Binding PowerOptions}"
+                                                      DisplayMemberPath="Label"
+                                                      SelectedValuePath="Value"
+                                                      SelectedValue="{Binding SelectedPowerManagement, Mode=TwoWay}" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Border CornerRadius="5"
+                                            Padding="10,7"
+                                            Margin="0,8,0,0"
+                                            Background="{DynamicResource NvCardInsetBrush}"
+                                            BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                            BorderThickness="2,0,0,0"
+                                            Visibility="{Binding IsChecked, ElementName=GameHelpToggle_Power, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{loc:Loc GameProf_Help_Power}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                                    </Border>
+                                </StackPanel>
                             </Border>
 
                             <!-- Setting 2: Frame Rate Limiter V3 -->
@@ -1095,64 +1221,78 @@
                                     Background="{DynamicResource NvCardBrush}"
                                     BorderBrush="{DynamicResource NvBorderBrush}"
                                     BorderThickness="1">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                        <TextBlock Text="{loc:Loc Tweaks_FpsLimit_Title}" FontSize="14" FontWeight="SemiBold" />
-                                        <TextBlock Text="{loc:Loc GameProf_Fps_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,8" />
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{loc:Loc Tweaks_FpsLimit_Title}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                <ToggleButton x:Name="GameHelpToggle_Fps" Style="{StaticResource NvHelpToggleStyle}" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                            </StackPanel>
+                                            <TextBlock Text="{loc:Loc GameProf_Fps_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,8" />
 
-                                        <WrapPanel IsEnabled="{Binding IsNvApiAvailable}">
-                                            <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="inherit" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
-                                                <TextBlock Text="{loc:Loc GameProf_Chip_Inherit}" FontSize="11.5" />
-                                            </ui:Button>
-                                            <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="0" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
-                                                <TextBlock Text="{loc:Loc Tweaks_Opt_Off}" FontSize="11.5" />
-                                            </ui:Button>
-                                            <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="60" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
-                                                <TextBlock Text="60" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
-                                            </ui:Button>
-                                            <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="120" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
-                                                <TextBlock Text="120" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
-                                            </ui:Button>
-                                            <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="141" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
-                                                <TextBlock Text="141" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
-                                            </ui:Button>
-                                            <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="144" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
-                                                <TextBlock Text="144" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
-                                            </ui:Button>
-                                            <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="162" Appearance="Secondary" Padding="8,4" Margin="0,0,0,4">
-                                                <TextBlock Text="162" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
-                                            </ui:Button>
-                                        </WrapPanel>
-                                    </StackPanel>
+                                            <WrapPanel IsEnabled="{Binding IsNvApiAvailable}">
+                                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="inherit" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
+                                                    <TextBlock Text="{loc:Loc GameProf_Chip_Inherit}" FontSize="11.5" />
+                                                </ui:Button>
+                                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="0" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
+                                                    <TextBlock Text="{loc:Loc Tweaks_Opt_Off}" FontSize="11.5" />
+                                                </ui:Button>
+                                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="60" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
+                                                    <TextBlock Text="60" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                                </ui:Button>
+                                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="120" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
+                                                    <TextBlock Text="120" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                                </ui:Button>
+                                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="141" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
+                                                    <TextBlock Text="141" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                                </ui:Button>
+                                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="144" Appearance="Secondary" Padding="8,4" Margin="0,0,6,4">
+                                                    <TextBlock Text="144" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                                </ui:Button>
+                                                <ui:Button Command="{Binding SetFpsChipCommand}" CommandParameter="162" Appearance="Secondary" Padding="8,4" Margin="0,0,0,4">
+                                                    <TextBlock Text="162" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" />
+                                                </ui:Button>
+                                            </WrapPanel>
+                                        </StackPanel>
 
-                                    <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                            <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding CurrentFpsDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                                <TextBlock Text="{Binding CurrentFpsDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                            <ComboBox MinWidth="290"
+                                                      IsEnabled="{Binding IsNvApiAvailable}"
+                                                      ItemsSource="{Binding FrameRateModeOptions}"
+                                                      DisplayMemberPath="Label"
+                                                      SelectedValuePath="Value"
+                                                      SelectedValue="{Binding SelectedFrameRateMode, Mode=TwoWay}" />
+                                            <StackPanel Orientation="Horizontal"
+                                                        HorizontalAlignment="Right"
+                                                        Margin="0,6,0,0"
+                                                        Visibility="{Binding IsFpsCustomCapSelected, Converter={StaticResource BoolToVis}}">
+                                                <TextBox Width="110"
+                                                         IsEnabled="{Binding IsNvApiAvailable}"
+                                                         Text="{Binding TargetFpsLimitText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         FontFamily="{StaticResource NvMonoFont}"
+                                                         HorizontalContentAlignment="Right" />
+                                                <TextBlock Text="FPS" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                            </StackPanel>
                                         </StackPanel>
-                                        <ComboBox MinWidth="290"
-                                                  IsEnabled="{Binding IsNvApiAvailable}"
-                                                  ItemsSource="{Binding FrameRateModeOptions}"
-                                                  DisplayMemberPath="Label"
-                                                  SelectedValuePath="Value"
-                                                  SelectedValue="{Binding SelectedFrameRateMode, Mode=TwoWay}" />
-                                        <StackPanel Orientation="Horizontal"
-                                                    HorizontalAlignment="Right"
-                                                    Margin="0,6,0,0"
-                                                    Visibility="{Binding IsFpsCustomCapSelected, Converter={StaticResource BoolToVis}}">
-                                            <TextBox Width="110"
-                                                     IsEnabled="{Binding IsNvApiAvailable}"
-                                                     Text="{Binding TargetFpsLimitText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                     FontFamily="{StaticResource NvMonoFont}"
-                                                     HorizontalContentAlignment="Right" />
-                                            <TextBlock Text="FPS" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                </Grid>
+                                    </Grid>
+                                    <Border CornerRadius="5"
+                                            Padding="10,7"
+                                            Margin="0,8,0,0"
+                                            Background="{DynamicResource NvCardInsetBrush}"
+                                            BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                            BorderThickness="2,0,0,0"
+                                            Visibility="{Binding IsChecked, ElementName=GameHelpToggle_Fps, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{loc:Loc GameProf_Help_Fps}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                                    </Border>
+                                </StackPanel>
                             </Border>
 
                             <!-- Setting 3: Low Latency Mode -->
@@ -1162,28 +1302,42 @@
                                     Background="{DynamicResource NvCardBrush}"
                                     BorderBrush="{DynamicResource NvBorderBrush}"
                                     BorderThickness="1">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                        <TextBlock Text="{loc:Loc Tweaks_LowLatency_Title}" FontSize="14" FontWeight="SemiBold" />
-                                        <TextBlock Text="{loc:Loc GameProf_LowLatency_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                            <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding CurrentLowLatencyDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{loc:Loc Tweaks_LowLatency_Title}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                <ToggleButton x:Name="GameHelpToggle_LowLatency" Style="{StaticResource NvHelpToggleStyle}" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                            </StackPanel>
+                                            <TextBlock Text="{loc:Loc GameProf_LowLatency_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
                                         </StackPanel>
-                                        <ComboBox MinWidth="290"
-                                                  IsEnabled="{Binding IsNvApiAvailable}"
-                                                  ItemsSource="{Binding LowLatencyOptions}"
-                                                  DisplayMemberPath="Label"
-                                                  SelectedValuePath="Value"
-                                                  SelectedValue="{Binding SelectedLowLatency, Mode=TwoWay}" />
-                                    </StackPanel>
-                                </Grid>
+                                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                                <TextBlock Text="{Binding CurrentLowLatencyDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                            <ComboBox MinWidth="290"
+                                                      IsEnabled="{Binding IsNvApiAvailable}"
+                                                      ItemsSource="{Binding LowLatencyOptions}"
+                                                      DisplayMemberPath="Label"
+                                                      SelectedValuePath="Value"
+                                                      SelectedValue="{Binding SelectedLowLatency, Mode=TwoWay}" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Border CornerRadius="5"
+                                            Padding="10,7"
+                                            Margin="0,8,0,0"
+                                            Background="{DynamicResource NvCardInsetBrush}"
+                                            BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                            BorderThickness="2,0,0,0"
+                                            Visibility="{Binding IsChecked, ElementName=GameHelpToggle_LowLatency, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{loc:Loc GameProf_Help_LowLatency}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                                    </Border>
+                                </StackPanel>
                             </Border>
 
                             <!-- Setting 4: Anisotropic Filtering -->
@@ -1193,28 +1347,42 @@
                                     Background="{DynamicResource NvCardBrush}"
                                     BorderBrush="{DynamicResource NvBorderBrush}"
                                     BorderThickness="1">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                        <TextBlock Text="{loc:Loc GameProf_Aniso_Title}" FontSize="14" FontWeight="SemiBold" />
-                                        <TextBlock Text="{loc:Loc GameProf_Aniso_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                            <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding CurrentAnisoDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{loc:Loc GameProf_Aniso_Title}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                <ToggleButton x:Name="GameHelpToggle_Aniso" Style="{StaticResource NvHelpToggleStyle}" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                            </StackPanel>
+                                            <TextBlock Text="{loc:Loc GameProf_Aniso_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
                                         </StackPanel>
-                                        <ComboBox MinWidth="290"
-                                                  IsEnabled="{Binding IsNvApiAvailable}"
-                                                  ItemsSource="{Binding AnisoOptions}"
-                                                  DisplayMemberPath="Label"
-                                                  SelectedValuePath="Value"
-                                                  SelectedValue="{Binding SelectedAnisotropicFiltering, Mode=TwoWay}" />
-                                    </StackPanel>
-                                </Grid>
+                                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                                <TextBlock Text="{Binding CurrentAnisoDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                            <ComboBox MinWidth="290"
+                                                      IsEnabled="{Binding IsNvApiAvailable}"
+                                                      ItemsSource="{Binding AnisoOptions}"
+                                                      DisplayMemberPath="Label"
+                                                      SelectedValuePath="Value"
+                                                      SelectedValue="{Binding SelectedAnisotropicFiltering, Mode=TwoWay}" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Border CornerRadius="5"
+                                            Padding="10,7"
+                                            Margin="0,8,0,0"
+                                            Background="{DynamicResource NvCardInsetBrush}"
+                                            BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                            BorderThickness="2,0,0,0"
+                                            Visibility="{Binding IsChecked, ElementName=GameHelpToggle_Aniso, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{loc:Loc GameProf_Help_Aniso}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                                    </Border>
+                                </StackPanel>
                             </Border>
 
                             <!-- Setting 5: Vertical Sync -->
@@ -1224,28 +1392,42 @@
                                     Background="{DynamicResource NvCardBrush}"
                                     BorderBrush="{DynamicResource NvBorderBrush}"
                                     BorderThickness="1">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                        <TextBlock Text="{loc:Loc GameProf_VSync_Title}" FontSize="14" FontWeight="SemiBold" />
-                                        <TextBlock Text="{loc:Loc GameProf_VSync_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                            <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding CurrentVSyncDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{loc:Loc GameProf_VSync_Title}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                <ToggleButton x:Name="GameHelpToggle_VSync" Style="{StaticResource NvHelpToggleStyle}" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                            </StackPanel>
+                                            <TextBlock Text="{loc:Loc GameProf_VSync_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
                                         </StackPanel>
-                                        <ComboBox MinWidth="290"
-                                                  IsEnabled="{Binding IsNvApiAvailable}"
-                                                  ItemsSource="{Binding VSyncOptions}"
-                                                  DisplayMemberPath="Label"
-                                                  SelectedValuePath="Value"
-                                                  SelectedValue="{Binding SelectedVSync, Mode=TwoWay}" />
-                                    </StackPanel>
-                                </Grid>
+                                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                                <TextBlock Text="{loc:Loc Tweaks_CurrentLabel}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" Margin="0,0,6,0" />
+                                                <TextBlock Text="{Binding CurrentVSyncDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                            <ComboBox MinWidth="290"
+                                                      IsEnabled="{Binding IsNvApiAvailable}"
+                                                      ItemsSource="{Binding VSyncOptions}"
+                                                      DisplayMemberPath="Label"
+                                                      SelectedValuePath="Value"
+                                                      SelectedValue="{Binding SelectedVSync, Mode=TwoWay}" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Border CornerRadius="5"
+                                            Padding="10,7"
+                                            Margin="0,8,0,0"
+                                            Background="{DynamicResource NvCardInsetBrush}"
+                                            BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                            BorderThickness="2,0,0,0"
+                                            Visibility="{Binding IsChecked, ElementName=GameHelpToggle_VSync, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{loc:Loc GameProf_Help_VSync}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                                    </Border>
+                                </StackPanel>
                             </Border>
 
                             <!-- Setting 6: Resizable BAR (Per-Game) -->
@@ -1262,7 +1444,10 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                            <TextBlock Text="{loc:Loc GameProf_ReBar_Title}" FontSize="14" FontWeight="SemiBold" />
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{loc:Loc GameProf_ReBar_Title}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                <ToggleButton x:Name="GameHelpToggle_ReBar" Style="{StaticResource NvHelpToggleStyle}" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                            </StackPanel>
                                             <TextBlock Text="{loc:Loc GameProf_ReBar_Desc}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -1278,6 +1463,16 @@
                                                       SelectedValue="{Binding SelectedResizableBar, Mode=TwoWay}" />
                                         </StackPanel>
                                     </Grid>
+
+                                    <Border CornerRadius="5"
+                                            Padding="10,7"
+                                            Margin="0,8,0,0"
+                                            Background="{DynamicResource NvCardInsetBrush}"
+                                            BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                            BorderThickness="2,0,0,0"
+                                            Visibility="{Binding IsChecked, ElementName=GameHelpToggle_ReBar, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{loc:Loc GameProf_Help_ReBar}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                                    </Border>
 
                                     <Border CornerRadius="5"
                                             Padding="10,7"

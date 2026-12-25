@@ -40,7 +40,7 @@
                             Orientation="Horizontal"
                             VerticalAlignment="Top"
                             Margin="16,0,0,0">
-                    <ui:ProgressRing IsIndeterminate="True"
+                    <ui:ProgressRing IsIndeterminate="{Binding IsLoading}"
                                      Width="20"
                                      Height="20"
                                      Margin="0,0,12,0"
@@ -241,7 +241,7 @@
                             </Grid.ColumnDefinitions>
 
                             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                                <ui:ProgressRing IsIndeterminate="True"
+                                <ui:ProgressRing IsIndeterminate="{Binding IsCheckingUpdates}"
                                                  Width="14"
                                                  Height="14"
                                                  Margin="0,0,8,0"

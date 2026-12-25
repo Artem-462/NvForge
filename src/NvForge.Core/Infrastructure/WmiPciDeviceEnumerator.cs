@@ -22,8 +22,10 @@ public sealed class WmiPciDeviceEnumerator : IPciDeviceEnumerator
         {
             using var searcher = new ManagementObjectSearcher(
                 "SELECT DeviceID, Name, PNPClass, Manufacturer, Status FROM Win32_PnPEntity WHERE PNPClass = 'Display'");
+            searcher.Options.Timeout = TimeSpan.FromSeconds(10);
 
-            foreach (ManagementBaseObject obj in searcher.Get())
+            using ManagementObjectCollection collection = searcher.Get();
+            foreach (ManagementBaseObject obj in collection)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using (obj)
@@ -43,6 +45,10 @@ public sealed class WmiPciDeviceEnumerator : IPciDeviceEnumerator
                 }
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch
         {
             // Fall back to Win32_VideoController if Win32_PnPEntity query fails.
@@ -57,8 +63,10 @@ public sealed class WmiPciDeviceEnumerator : IPciDeviceEnumerator
         {
             using var fallbackSearcher = new ManagementObjectSearcher(
                 "SELECT PNPDeviceID, Name, AdapterCompatibility, Status FROM Win32_VideoController");
+            fallbackSearcher.Options.Timeout = TimeSpan.FromSeconds(10);
 
-            foreach (ManagementBaseObject obj in fallbackSearcher.Get())
+            using ManagementObjectCollection fallbackCollection = fallbackSearcher.Get();
+            foreach (ManagementBaseObject obj in fallbackCollection)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using (obj)
@@ -76,6 +84,10 @@ public sealed class WmiPciDeviceEnumerator : IPciDeviceEnumerator
                     results.Add(new PciDisplayDeviceInfo(deviceId, name, "Display", manufacturer, status));
                 }
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {

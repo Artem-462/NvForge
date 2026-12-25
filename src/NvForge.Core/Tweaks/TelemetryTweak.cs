@@ -122,11 +122,14 @@ public sealed class TelemetryTweak
     public async Task<bool> ApplyAsync(
         bool disableTelemetry,
         bool isDryRun,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TelemetryTweakState? preScannedState = null)
     {
-        TelemetryTweakState current = await InspectAsync(cancellationToken).ConfigureAwait(false);
+        TelemetryTweakState current = preScannedState ?? await InspectAsync(cancellationToken).ConfigureAwait(false);
         int targetRegValue = disableTelemetry ? 0 : 1;
         bool changed = false;
+
+        var failedOperations = new List<string>();
 
         if (current.RawOptInOrOutPreference != targetRegValue)
         {
@@ -175,9 +178,9 @@ public sealed class TelemetryTweak
                 }
                 else
                 {
-                    _logger.LogWarning(
-                        "SafeTweaks.Telemetry",
-                        $"[WARN] Failed to update scheduled task '{task.TaskPath}'.");
+                    string err = $"Failed to update scheduled task '{task.TaskPath}'.";
+                    failedOperations.Add(err);
+                    _logger.LogWarning("SafeTweaks.Telemetry", err);
                 }
             }
         }
@@ -198,9 +201,18 @@ public sealed class TelemetryTweak
                     }
                     else
                     {
-                        await _services.StopServiceAsync(TelemetryServiceName, TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
-                        await _services.SetServiceStartModeAsync(TelemetryServiceName, "Disabled", cancellationToken).ConfigureAwait(false);
-                        _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Stopped and disabled service '{TelemetryServiceName}'.");
+                        bool stopped = await _services.StopServiceAsync(TelemetryServiceName, TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
+                        bool configured = await _services.SetServiceStartModeAsync(TelemetryServiceName, "Disabled", cancellationToken).ConfigureAwait(false);
+                        if (stopped && configured)
+                        {
+                            _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Stopped and disabled service '{TelemetryServiceName}'.");
+                        }
+                        else
+                        {
+                            string err = $"Failed to stop/disable service '{TelemetryServiceName}' (stop={stopped}, config={configured}).";
+                            failedOperations.Add(err);
+                            _logger.LogWarning("SafeTweaks.Telemetry", err);
+                        }
                     }
                 }
             }
@@ -217,11 +229,25 @@ public sealed class TelemetryTweak
                     }
                     else
                     {
-                        await _services.SetServiceStartModeAsync(TelemetryServiceName, "Auto", cancellationToken).ConfigureAwait(false);
-                        _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Restored service '{TelemetryServiceName}' start mode to Auto.");
+                        bool configured = await _services.SetServiceStartModeAsync(TelemetryServiceName, "Auto", cancellationToken).ConfigureAwait(false);
+                        if (configured)
+                        {
+                            _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Restored service '{TelemetryServiceName}' start mode to Auto.");
+                        }
+                        else
+                        {
+                            string err = $"Failed to restore service '{TelemetryServiceName}' start mode to Auto.";
+                            failedOperations.Add(err);
+                            _logger.LogWarning("SafeTweaks.Telemetry", err);
+                        }
                     }
                 }
             }
+        }
+
+        if (failedOperations.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(" ", failedOperations));
         }
 
         return changed;
@@ -234,6 +260,7 @@ public sealed class TelemetryTweak
     {
         ArgumentNullException.ThrowIfNull(baseline);
         bool changed = false;
+        var failedOperations = new List<string>();
 
         int? currentReg = ReadInt(_registry.GetValue(RegistryHiveKind.LocalMachine, NvCplClientPath, OptInOrOutValueName));
         if (currentReg != baseline.OriginalTelemetryOptInOrOut)
@@ -259,25 +286,44 @@ public sealed class TelemetryTweak
             }
         }
 
-        foreach (TelemetryTaskBaselineEntry taskEntry in baseline.TelemetryTasks)
+        if (baseline.TelemetryTasks.Count > 0)
         {
-            if (!IsAllowedTelemetryTask(taskEntry.TaskPath))
-            {
-                continue;
-            }
+            IReadOnlyList<ScheduledTaskEntry> installedTasks =
+                await _tasks.EnumerateTasksAsync(cancellationToken).ConfigureAwait(false);
+            var installedTaskPaths = new HashSet<string>(
+                installedTasks.Select(t => t.TaskPath),
+                StringComparer.OrdinalIgnoreCase);
 
-            bool desiredEnabled = !taskEntry.WasDisabled;
-            changed = true;
-            if (isDryRun)
+            foreach (TelemetryTaskBaselineEntry taskEntry in baseline.TelemetryTasks)
             {
-                _logger.LogInfo(
-                    "SafeTweaks.Telemetry",
-                    $"[DRY-RUN] Would restore task '{taskEntry.TaskPath}' enabled={desiredEnabled}.");
-            }
-            else
-            {
-                await _tasks.SetTaskEnabledAsync(taskEntry.TaskPath, desiredEnabled, cancellationToken).ConfigureAwait(false);
-                _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Restored task '{taskEntry.TaskPath}' enabled={desiredEnabled}.");
+                if (!IsAllowedTelemetryTask(taskEntry.TaskPath) ||
+                    !installedTaskPaths.Contains(taskEntry.TaskPath))
+                {
+                    continue;
+                }
+
+                bool desiredEnabled = !taskEntry.WasDisabled;
+                changed = true;
+                if (isDryRun)
+                {
+                    _logger.LogInfo(
+                        "SafeTweaks.Telemetry",
+                        $"[DRY-RUN] Would restore task '{taskEntry.TaskPath}' enabled={desiredEnabled}.");
+                }
+                else
+                {
+                    bool ok = await _tasks.SetTaskEnabledAsync(taskEntry.TaskPath, desiredEnabled, cancellationToken).ConfigureAwait(false);
+                    if (ok)
+                    {
+                        _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Restored task '{taskEntry.TaskPath}' enabled={desiredEnabled}.");
+                    }
+                    else
+                    {
+                        string err = $"Failed to restore scheduled task '{taskEntry.TaskPath}'.";
+                        failedOperations.Add(err);
+                        _logger.LogWarning("SafeTweaks.Telemetry", err);
+                    }
+                }
             }
         }
 
@@ -296,14 +342,29 @@ public sealed class TelemetryTweak
             }
             else
             {
-                await _services.SetServiceStartModeAsync(TelemetryServiceName, targetStartMode, cancellationToken).ConfigureAwait(false);
+                bool configured = await _services.SetServiceStartModeAsync(TelemetryServiceName, targetStartMode, cancellationToken).ConfigureAwait(false);
+                bool started = true;
                 if (string.Equals(baseline.TelemetryServiceOriginalState, "Running", StringComparison.OrdinalIgnoreCase))
                 {
-                    await _services.StartServiceAsync(TelemetryServiceName, TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
+                    started = await _services.StartServiceAsync(TelemetryServiceName, TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
                 }
 
-                _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Restored service '{TelemetryServiceName}' ({targetStartMode}).");
+                if (configured && started)
+                {
+                    _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Restored service '{TelemetryServiceName}' ({targetStartMode}).");
+                }
+                else
+                {
+                    string err = $"Failed to restore service '{TelemetryServiceName}' (config={configured}, start={started}).";
+                    failedOperations.Add(err);
+                    _logger.LogWarning("SafeTweaks.Telemetry", err);
+                }
             }
+        }
+
+        if (failedOperations.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(" ", failedOperations));
         }
 
         return changed;

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -108,7 +109,44 @@ public sealed class AppUpdateService : IAppUpdateService
             return -1;
         }
 
-        return string.Compare(left.Prerelease, right.Prerelease, StringComparison.OrdinalIgnoreCase);
+        return ComparePrereleaseIdentifiers(left.Prerelease, right.Prerelease);
+    }
+
+    private static int ComparePrereleaseIdentifiers(string left, string right)
+    {
+        string[] leftParts = left.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string[] rightParts = right.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        int common = Math.Min(leftParts.Length, rightParts.Length);
+
+        for (int i = 0; i < common; i++)
+        {
+            bool leftIsNum = int.TryParse(leftParts[i], NumberStyles.None, CultureInfo.InvariantCulture, out int leftNum);
+            bool rightIsNum = int.TryParse(rightParts[i], NumberStyles.None, CultureInfo.InvariantCulture, out int rightNum);
+
+            if (leftIsNum && rightIsNum)
+            {
+                int numCmp = leftNum.CompareTo(rightNum);
+                if (numCmp != 0)
+                {
+                    return numCmp;
+                }
+            }
+            else if (leftIsNum != rightIsNum)
+            {
+                // SemVer 2.0.0: numeric identifiers always have lower precedence than non-numeric identifiers.
+                return leftIsNum ? -1 : 1;
+            }
+            else
+            {
+                int textCmp = string.Compare(leftParts[i], rightParts[i], StringComparison.OrdinalIgnoreCase);
+                if (textCmp != 0)
+                {
+                    return textCmp;
+                }
+            }
+        }
+
+        return leftParts.Length.CompareTo(rightParts.Length);
     }
 
     public async Task<AppUpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default)

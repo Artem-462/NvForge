@@ -21,7 +21,7 @@ public interface INvidiaDriverCatalogService
 /// Queries official NVIDIA driver catalog and AjaxDriverService endpoints on explicit user request,
 /// caches lookup lists for the session, and validates returned URLs against NvidiaDownloadSecurityPolicy.
 /// </summary>
-public sealed class NvidiaDriverCatalogService : INvidiaDriverCatalogService
+public sealed class NvidiaDriverCatalogService : INvidiaDriverCatalogService, IDisposable
 {
     private const string LogCategory = "DriverCatalog";
     private const string LookupBaseUrl = "https://www.nvidia.com/Download/API/lookupValueSearch.aspx";
@@ -31,6 +31,7 @@ public sealed class NvidiaDriverCatalogService : INvidiaDriverCatalogService
     private readonly IDiagnosticLogger _logger;
     private readonly TimeSpan _transientRetryDelay;
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
+    private bool _disposed;
 
     private IReadOnlyList<NvidiaCatalogEntry>? _cachedSeries;
     private IReadOnlyList<NvidiaCatalogEntry>? _cachedOperatingSystems;
@@ -715,6 +716,17 @@ public sealed class NvidiaDriverCatalogService : INvidiaDriverCatalogService
         readTimeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
         string body = await response.Content.ReadAsStringAsync(readTimeoutCts.Token).ConfigureAwait(false);
         return ((int)response.StatusCode, body);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _cacheLock.Dispose();
     }
 
     private sealed class CatalogRedirectSecurityException(string message) : Exception(message);

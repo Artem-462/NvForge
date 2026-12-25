@@ -58,7 +58,8 @@ public sealed class DriverProfileTweakService
 
     public (bool Changed, bool Succeeded, string ErrorMessage) Apply(
         SafeTweaksDesiredConfig desired,
-        bool isDryRun)
+        bool isDryRun,
+        DriverProfileState? preScannedState = null)
     {
         ArgumentNullException.ThrowIfNull(desired);
 
@@ -67,7 +68,7 @@ public sealed class DriverProfileTweakService
             return (false, false, $"Frame rate limit {desired.FrameRateLimitFps} FPS is out of valid range (0 or {MinFpsCap}..{MaxFpsCap}).");
         }
 
-        DriverProfileState current = Inspect();
+        DriverProfileState current = preScannedState ?? Inspect();
         if (!current.IsNvApiAvailable)
         {
             _logger.LogWarning("SafeTweaks.NVAPI", $"NVAPI DRS unavailable: {current.AvailabilityMessage}");
@@ -87,19 +88,22 @@ public sealed class DriverProfileTweakService
                     toRestore.Add(NvApiDrsSettingIds.MaxPreRenderedFrames);
                     break;
                 case LowLatencyModeOption.On:
-                    toSet[NvApiDrsSettingIds.UltraLowLatencyCplState] = 1;
-                    toSet[NvApiDrsSettingIds.UltraLowLatencyEnabled] = 0;
+                    AddAuxiliaryLowLatencySettingIfSupported(toSet, NvApiDrsSettingIds.UltraLowLatencyCplState, 1);
+                    AddAuxiliaryLowLatencySettingIfSupported(toSet, NvApiDrsSettingIds.UltraLowLatencyEnabled, 0);
                     toSet[NvApiDrsSettingIds.MaxPreRenderedFrames] = 1;
                     break;
                 case LowLatencyModeOption.Ultra:
-                    toSet[NvApiDrsSettingIds.UltraLowLatencyCplState] = 2;
-                    toSet[NvApiDrsSettingIds.UltraLowLatencyEnabled] = 1;
+                    AddAuxiliaryLowLatencySettingIfSupported(toSet, NvApiDrsSettingIds.UltraLowLatencyCplState, 2);
+                    AddAuxiliaryLowLatencySettingIfSupported(toSet, NvApiDrsSettingIds.UltraLowLatencyEnabled, 1);
                     toSet[NvApiDrsSettingIds.MaxPreRenderedFrames] = 1;
                     break;
             }
         }
 
-        if (current.FrameRateLimitFps != desired.FrameRateLimitFps)
+        bool hasExistingNonZeroFpsCap = current.RawBaseline.HasFrameRateLimiterV3 &&
+                                        current.RawBaseline.FrameRateLimiterV3Value != 0;
+        if (current.FrameRateLimitFps != desired.FrameRateLimitFps ||
+            (desired.FrameRateLimitFps == 0 && hasExistingNonZeroFpsCap))
         {
             if (desired.FrameRateLimitFps == 0)
             {
@@ -167,7 +171,7 @@ public sealed class DriverProfileTweakService
             return (true, true, string.Empty);
         }
 
-        NvApiDrsOperationResult opResult = _drsClient.WriteBaseProfileDwordSettings(toSet, toRestore);
+        NvApiDrsOperationResult opResult = WriteBaseProfileWithAuxiliaryFallback(toSet, toRestore);
         if (opResult.Succeeded)
         {
             _logger.LogInfo(
@@ -217,7 +221,7 @@ public sealed class DriverProfileTweakService
             return (true, true, string.Empty);
         }
 
-        NvApiDrsOperationResult opResult = _drsClient.WriteBaseProfileDwordSettings(toSet, toRestore);
+        NvApiDrsOperationResult opResult = WriteBaseProfileWithAuxiliaryFallback(toSet, toRestore);
         if (opResult.Succeeded)
         {
             _logger.LogInfo("SafeTweaks.NVAPI", "[OK] Restored NVAPI DRS Base Profile baseline.");
@@ -228,15 +232,66 @@ public sealed class DriverProfileTweakService
         return (true, false, opResult.Message);
     }
 
-    private static void AddBaselineEntry(
+    private void AddAuxiliaryLowLatencySettingIfSupported(IDictionary<uint, uint> toSet, uint settingId, uint value)
+    {
+        if (_drsClient.IsSettingIdSupported(settingId))
+        {
+            toSet[settingId] = value;
+        }
+        else
+        {
+            _logger.LogInfo(
+                "SafeTweaks.NVAPI",
+                $"Skipped auxiliary DRS setting 0x{settingId:X8} ({NvApiDrsSettingIds.GetFriendlySettingName(settingId)}) because it is not exposed by this driver branch; using 0x{NvApiDrsSettingIds.MaxPreRenderedFrames:X8}.");
+        }
+    }
+
+    private NvApiDrsOperationResult WriteBaseProfileWithAuxiliaryFallback(
+        Dictionary<uint, uint> toSet,
+        List<uint> toRestore)
+    {
+        NvApiDrsOperationResult opResult = _drsClient.WriteBaseProfileDwordSettings(toSet, toRestore);
+        if (opResult.Succeeded || opResult.RawStatus != Services.ErrorGuidanceResolver.NvApiSettingNotFound)
+        {
+            return opResult;
+        }
+
+        List<uint> auxiliaryPresent = toSet.Keys
+            .Where(NvApiDrsSettingIds.IsAuxiliaryLowLatencySettingId)
+            .ToList();
+        if (auxiliaryPresent.Count == 0)
+        {
+            return opResult;
+        }
+
+        foreach (uint auxId in auxiliaryPresent)
+        {
+            toSet.Remove(auxId);
+        }
+
+        _logger.LogWarning(
+            "SafeTweaks.NVAPI",
+            $"Driver returned NVAPI_SETTING_NOT_FOUND (-160) for auxiliary Low Latency ID(s) [{string.Join(", ", auxiliaryPresent.Select(id => $"0x{id:X8}"))}]. Retrying with driver-supported DRS settings only.");
+
+        return toSet.Count == 0 && toRestore.Count == 0
+            ? new NvApiDrsOperationResult(true, 0, "Auxiliary DRS setting skipped; no remaining changes.")
+            : _drsClient.WriteBaseProfileDwordSettings(toSet, toRestore);
+    }
+
+    private void AddBaselineEntry(
         uint settingId,
         bool hadCustomValue,
         uint value,
         IDictionary<uint, uint> toSet,
-        ICollection<uint> toRestore)
+        List<uint> toRestore)
     {
         if (hadCustomValue)
         {
+            if (NvApiDrsSettingIds.IsAuxiliaryLowLatencySettingId(settingId) && !_drsClient.IsSettingIdSupported(settingId))
+            {
+                return;
+            }
+
             toSet[settingId] = value;
         }
         else

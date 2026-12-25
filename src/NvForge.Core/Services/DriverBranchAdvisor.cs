@@ -67,6 +67,7 @@ public static class DriverBranchAdvisor
             case GpuArchitecture.Ampere:
             case GpuArchitecture.AdaLovelace:
             case GpuArchitecture.Blackwell:
+            case GpuArchitecture.Hopper:
             case GpuArchitecture.Unknown:
             default:
                 if (!windows.IsWindows11)

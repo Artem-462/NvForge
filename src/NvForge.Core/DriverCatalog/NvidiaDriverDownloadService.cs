@@ -2,6 +2,7 @@ using System.Diagnostics;
 using NvForge.Core.Abstractions;
 using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
+using NvForge.Core.Services;
 
 namespace NvForge.Core.DriverCatalog;
 
@@ -9,6 +10,12 @@ public interface INvidiaDriverDownloadService
 {
     string GetDefaultDownloadsDirectory();
     string? FindExistingInstallerPath(string? fileName, string? targetDirectory = null);
+
+    Task<string?> FindExistingInstallerPathAsync(
+        string? fileName,
+        string? targetDirectory = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => FindExistingInstallerPath(fileName, targetDirectory), cancellationToken);
 
     Task<DriverDownloadResult> DownloadDriverAsync(
         DriverLookupResult lookup,
@@ -24,6 +31,7 @@ public interface INvidiaDriverDownloadService
 /// </summary>
 public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
 {
+    public const long MinDownloadFreeSpaceBytes = 2L * 1024 * 1024 * 1024;
     private const string LogCategory = "DriverDownload";
     private const int BufferSizeBytes = 81920;
 
@@ -32,13 +40,15 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
     private readonly IDiagnosticLogger _logger;
     private readonly IAuthenticodeVerifier _authenticodeVerifier;
     private readonly TimeSpan _readIdleTimeout;
+    private readonly Func<string, long?> _availableFreeSpaceProvider;
 
     public NvidiaDriverDownloadService(
         HttpClient httpClient,
         IEnvironmentPathProvider env,
         IDiagnosticLogger logger,
         IAuthenticodeVerifier? authenticodeVerifier = null,
-        TimeSpan? readIdleTimeout = null)
+        TimeSpan? readIdleTimeout = null,
+        Func<string, long?>? availableFreeSpaceProvider = null)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _env = env ?? throw new ArgumentNullException(nameof(env));
@@ -47,6 +57,7 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
         _readIdleTimeout = readIdleTimeout is { TotalMilliseconds: > 0 }
             ? readIdleTimeout.Value
             : SafeHttpHelper.DefaultStreamReadIdleTimeout;
+        _availableFreeSpaceProvider = availableFreeSpaceProvider ?? DriverStripperService.TryGetAvailableFreeSpaceBytes;
     }
 
     public string GetDefaultDownloadsDirectory() =>
@@ -194,14 +205,16 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
             {
                 if (!WindowsFileSystemOperator.IsPathReparsePoint(targetPath))
                 {
-                    AuthenticodeVerificationResult existingSig = _authenticodeVerifier.VerifySignature(
-                        targetPath,
-                        TrustedAuthenticodePublishers.NvidiaCorporation);
+                    AuthenticodeVerificationResult existingSig = await Task.Run(
+                        () => _authenticodeVerifier.VerifySignature(
+                            targetPath,
+                            TrustedAuthenticodePublishers.NvidiaCorporation),
+                        cancellationToken).ConfigureAwait(false);
                     if (existingSig.IsValid)
                     {
                         _logger.LogInfo(
                             LogCategory,
-                            $"[INFO] Official installer already present at '{targetPath}' ({existingInfo.Length} bytes, verified signature). Reusing existing file.");
+                            $"Official installer already present at '{targetPath}' ({existingInfo.Length} bytes, verified signature). Reusing existing file.");
                         return new DriverDownloadResult
                         {
                             Succeeded = true,
@@ -225,6 +238,20 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
 
                 TryDeleteFileQuietly(targetPath);
             }
+        }
+
+        long? availableFreeBytes = _availableFreeSpaceProvider(destinationDir);
+        if (availableFreeBytes.HasValue && availableFreeBytes.Value < MinDownloadFreeSpaceBytes)
+        {
+            string diskMsg = $"InsufficientDiskSpace: Downloading the NVIDIA installer requires at least {ByteSizeFormatter.FormatDetailed(MinDownloadFreeSpaceBytes)} free disk space ({ByteSizeFormatter.FormatDetailed(availableFreeBytes.Value)} available).";
+            _logger.LogError(LogCategory, diskMsg);
+            return new DriverDownloadResult
+            {
+                Succeeded = false,
+                TargetFilePath = targetPath,
+                DownloadUrl = validatedUri.AbsoluteUri,
+                ErrorMessage = diskMsg
+            };
         }
 
         Directory.CreateDirectory(destinationDir);
@@ -379,9 +406,11 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
                 };
             }
 
-            AuthenticodeVerificationResult sigResult = _authenticodeVerifier.VerifySignature(
-                partPath,
-                TrustedAuthenticodePublishers.NvidiaCorporation);
+            AuthenticodeVerificationResult sigResult = await Task.Run(
+                () => _authenticodeVerifier.VerifySignature(
+                    partPath,
+                    TrustedAuthenticodePublishers.NvidiaCorporation),
+                cancellationToken).ConfigureAwait(false);
             if (!sigResult.IsValid)
             {
                 TryDeleteFileQuietly(partPath);
@@ -475,7 +504,7 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
 
         double seconds = Math.Max(elapsed.TotalSeconds, 0.05);
         double bytesPerSecond = bytesDownloaded / seconds;
-        double mbPerSecond = bytesPerSecond / (1024.0 * 1024.0);
+        double mbPerSecond = bytesPerSecond / 1_000_000.0;
 
         TimeSpan? eta = null;
         if (!forceComplete && totalBytes is > 0 && bytesPerSecond > 1024.0 && totalBytes.Value > bytesDownloaded)

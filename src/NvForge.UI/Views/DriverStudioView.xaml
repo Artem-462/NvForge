@@ -182,7 +182,7 @@
                             </StackPanel>
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="16,0,0,0">
-                                <ui:ProgressRing IsIndeterminate="True"
+                                <ui:ProgressRing IsIndeterminate="{Binding IsPurgeBusy}"
                                                  Width="20"
                                                  Height="20"
                                                  Margin="0,0,10,0"
@@ -227,6 +227,24 @@
                         </Grid>
                     </ui:Card>
 
+                    <!-- Active Progress Banner (separate from completion/error banner) -->
+                    <Border CornerRadius="6"
+                            Padding="12,10"
+                            Margin="0,0,0,14"
+                            Background="{DynamicResource NvCardInsetBrush}"
+                            BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                            BorderThickness="1"
+                            Visibility="{Binding IsPurgeBusy, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:ProgressRing IsIndeterminate="{Binding IsPurgeBusy}" Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding PurgeStepProgressText}"
+                                       FontSize="12"
+                                       FontFamily="{StaticResource NvMonoFont}"
+                                       VerticalAlignment="Center"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Status Banner & Reboot Recommendation -->
                     <Border CornerRadius="6"
                             Padding="12,10"
@@ -244,15 +262,7 @@
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
-                        <StackPanel>
-                            <TextBlock Text="{Binding PurgeStatusMessage}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding PurgeStepProgressText}"
-                                       FontSize="11.5"
-                                       FontFamily="{StaticResource NvMonoFont}"
-                                       Foreground="{DynamicResource NvTextMutedBrush}"
-                                       Margin="0,4,0,0"
-                                       Visibility="{Binding IsPurgeBusy, Converter={StaticResource BoolToVis}}" />
-                        </StackPanel>
+                        <TextBlock Text="{Binding PurgeStatusMessage}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
                     </Border>
 
                     <Border CornerRadius="6"
@@ -782,6 +792,17 @@
                                 </Grid>
                             </Border>
 
+                            <!-- Lookup Busy Status Strip -->
+                            <StackPanel Orientation="Horizontal"
+                                        Margin="0,0,0,8"
+                                        Visibility="{Binding HasDriverFinderBusyText, Converter={StaticResource BoolToVis}}">
+                                <ui:ProgressRing IsIndeterminate="True" Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding DriverFinderBusyText}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource NvTextMutedBrush}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+
                             <!-- Lookup Error / Attention Banner -->
                             <Border CornerRadius="6"
                                     Padding="12,9"
@@ -1064,6 +1085,26 @@
                         </StackPanel>
                     </ui:Card>
 
+                    <!-- Inline Stripper Progress Indicator -->
+                    <Border CornerRadius="6"
+                            Padding="12,10"
+                            Margin="0,0,0,14"
+                            Background="{DynamicResource NvCardInsetBrush}"
+                            BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                            BorderThickness="1"
+                            Visibility="{Binding IsStripperBusy, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <ui:ProgressRing IsIndeterminate="{Binding IsStripperBusy}" Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding StripperBusyText}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <ProgressBar IsIndeterminate="True"
+                                         Height="4"
+                                         Background="{DynamicResource NvTrackBrush}"
+                                         Foreground="{DynamicResource NvAccentBrush}" />
+                        </StackPanel>
+                    </Border>
+
                     <Border CornerRadius="6"
                             Padding="12,10"
                             Margin="0,0,0,14"
@@ -1080,17 +1121,50 @@
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
-                        <TextBlock Text="{Binding StripperStatusMessage}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <StackPanel>
+                            <TextBlock Text="{Binding StripperStatusMessage}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+
+                            <WrapPanel Margin="0,10,0,0"
+                                       Visibility="{Binding CanOpenBuiltOutputFolder, Converter={StaticResource BoolToVis}}">
+                                <ui:Button Command="{Binding LaunchCleanSetupCommand}"
+                                           IsEnabled="{Binding CanLaunchSetupExe}"
+                                           Foreground="#FFFFFF"
+                                           Margin="0,0,8,4">
+                                    <ui:Button.Style>
+                                        <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                            <Setter Property="Background" Value="#2F7D00" />
+                                            <Setter Property="MouseOverBackground" Value="#276A00" />
+                                            <Setter Property="PressedBackground" Value="#1F5600" />
+                                            <Setter Property="BorderBrush" Value="#256500" />
+                                            <Setter Property="Foreground" Value="#FFFFFF" />
+                                        </Style>
+                                    </ui:Button.Style>
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="Play24" FontSize="14" Margin="0,0,6,0" Foreground="#FFFFFF" />
+                                        <TextBlock Text="{Binding LaunchSetupButtonText}" Foreground="#FFFFFF" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </ui:Button>
+
+                                <ui:Button Command="{Binding OpenOutputFolderCommand}"
+                                           Appearance="Secondary"
+                                           Margin="0,0,0,4">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon Symbol="Folder24" FontSize="14" Margin="0,0,6,0" />
+                                        <TextBlock Text="{loc:Loc Stripper_OpenFolderButton}" />
+                                    </StackPanel>
+                                </ui:Button>
+                            </WrapPanel>
+                        </StackPanel>
                     </Border>
 
                     <!-- Component Classification -->
                     <Grid Margin="0,0,0,14" Visibility="{Binding HasInspectedInstaller, Converter={StaticResource BoolToVis}}">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="0.9*" />
                             <ColumnDefinition Width="12" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="1.35*" />
                             <ColumnDefinition Width="12" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="0.9*" />
                         </Grid.ColumnDefinitions>
 
                         <ui:Card Grid.Column="0" VerticalAlignment="Stretch" VerticalContentAlignment="Top">
@@ -1112,7 +1186,60 @@
                                 <ItemsControl ItemsSource="{Binding OptionalComponents}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" Content="{Binding Name}" FontFamily="{StaticResource NvMonoFont}" FontSize="12" Margin="0,2" />
+                                            <StackPanel Margin="0,2,0,4">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <CheckBox Grid.Column="0"
+                                                              IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                              Content="{Binding Name}"
+                                                              FontFamily="{StaticResource NvMonoFont}"
+                                                              FontSize="12"
+                                                              VerticalAlignment="Center" />
+                                                    <Border Grid.Column="1"
+                                                            CornerRadius="3"
+                                                            Padding="5,1"
+                                                            Margin="6,0,6,0"
+                                                            BorderBrush="{DynamicResource NvBorderBrush}"
+                                                            BorderThickness="1"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding RecommendationBadgeText}" FontSize="9.5" FontWeight="SemiBold">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource NvTextMutedBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsRecommendedBadge}" Value="True">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource NvStatusOkBrush}" />
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding IsNotNeededBadge}" Value="True">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource NvStatusWarnBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Border>
+                                                    <ToggleButton Grid.Column="2"
+                                                                  Style="{StaticResource NvHelpToggleStyle}"
+                                                                  IsChecked="{Binding IsHelpExpanded, Mode=TwoWay}"
+                                                                  ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                                </Grid>
+                                                <Border CornerRadius="4"
+                                                        Padding="8,5"
+                                                        Margin="22,4,0,2"
+                                                        Background="{DynamicResource NvCardInsetBrush}"
+                                                        BorderBrush="{DynamicResource NvBorderSubtleBrush}"
+                                                        BorderThickness="2,0,0,0"
+                                                        Visibility="{Binding IsHelpExpanded, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="{Binding HelpText}"
+                                                               FontSize="11.5"
+                                                               Foreground="{DynamicResource NvTextMutedBrush}"
+                                                               TextWrapping="Wrap" />
+                                                </Border>
+                                            </StackPanel>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
@@ -1137,23 +1264,10 @@
                         </ui:Card>
                     </Grid>
 
-                    <!-- Sanitized setup.cfg Preview & Build Actions -->
+                    <!-- Build Actions & Collapsible Sanitized setup.cfg Preview -->
                     <ui:Card Visibility="{Binding HasInspectedInstaller, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="{loc:Loc Stripper_CfgPreviewTitle}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <TextBox Text="{Binding SanitizedSetupCfgPreview, Mode=OneWay}"
-                                     IsReadOnly="True"
-                                     FontFamily="{StaticResource NvMonoFont}"
-                                     FontSize="11.5"
-                                     AcceptsReturn="True"
-                                     TextWrapping="NoWrap"
-                                     MaxHeight="220"
-                                     VerticalScrollBarVisibility="Auto"
-                                     HorizontalScrollBarVisibility="Auto"
-                                     Margin="0,0,0,12"
-                                     Visibility="{Binding HasSanitizedCfgPreview, Converter={StaticResource BoolToVis}}" />
-
-                            <Grid>
+                            <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
@@ -1164,7 +1278,21 @@
                                           Content="{loc:Loc Stripper_CleanFlagCheck}"
                                           VerticalAlignment="Center" />
 
-                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:ProgressRing IsIndeterminate="{Binding IsStripperBusy}"
+                                                     Width="18"
+                                                     Height="18"
+                                                     Margin="0,0,8,0"
+                                                     VerticalAlignment="Center"
+                                                     Visibility="{Binding IsStripperBusy, Converter={StaticResource BoolToVis}}" />
+
+                                    <TextBlock Text="{Binding StripperBusyText}"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource NvTextMutedBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,10,0"
+                                               Visibility="{Binding IsStripperBusy, Converter={StaticResource BoolToVis}}" />
+
                                     <ui:Button Command="{Binding BuildCleanInstallerCommand}"
                                                IsEnabled="{Binding IsStripperBusy, Converter={StaticResource InverseBool}}"
                                                Foreground="#FFFFFF"
@@ -1188,18 +1316,19 @@
                                     </ui:Button>
 
                                     <ui:Button Command="{Binding LaunchCleanSetupCommand}"
+                                               IsEnabled="{Binding CanLaunchSetupExe}"
                                                Appearance="Secondary"
                                                Margin="0,0,8,0"
-                                               Visibility="{Binding CanLaunchSetupExe, Converter={StaticResource BoolToVis}}">
+                                               Visibility="{Binding CanOpenBuiltOutputFolder, Converter={StaticResource BoolToVis}}">
                                         <StackPanel Orientation="Horizontal">
                                             <ui:SymbolIcon Symbol="Play24" FontSize="14" Margin="0,0,6,0" />
-                                            <TextBlock Text="{loc:Loc Stripper_LaunchSetupButton}" />
+                                            <TextBlock Text="{Binding LaunchSetupButtonText}" />
                                         </StackPanel>
                                     </ui:Button>
 
                                     <ui:Button Command="{Binding OpenOutputFolderCommand}"
                                                Appearance="Secondary"
-                                               Visibility="{Binding CanLaunchSetupExe, Converter={StaticResource BoolToVis}}">
+                                               Visibility="{Binding CanOpenBuiltOutputFolder, Converter={StaticResource BoolToVis}}">
                                         <StackPanel Orientation="Horizontal">
                                             <ui:SymbolIcon Symbol="Folder24" FontSize="14" Margin="0,0,6,0" />
                                             <TextBlock Text="{loc:Loc Stripper_OpenFolderButton}" />
@@ -1207,6 +1336,23 @@
                                     </ui:Button>
                                 </StackPanel>
                             </Grid>
+
+                            <Expander IsExpanded="False"
+                                      Visibility="{Binding HasSanitizedCfgPreview, Converter={StaticResource BoolToVis}}">
+                                <Expander.Header>
+                                    <TextBlock Text="{loc:Loc Stripper_CfgPreviewTitle}" FontSize="13" FontWeight="SemiBold" />
+                                </Expander.Header>
+                                <TextBox Text="{Binding SanitizedSetupCfgPreview, Mode=OneWay}"
+                                         IsReadOnly="True"
+                                         FontFamily="{StaticResource NvMonoFont}"
+                                         FontSize="11.5"
+                                         AcceptsReturn="True"
+                                         TextWrapping="NoWrap"
+                                         MaxHeight="220"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         Margin="0,8,0,0" />
+                            </Expander>
                         </StackPanel>
                     </ui:Card>
                 </StackPanel>
@@ -1235,7 +1381,7 @@
                             </StackPanel>
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="16,0,0,0">
-                                <ui:ProgressRing IsIndeterminate="True"
+                                <ui:ProgressRing IsIndeterminate="{Binding IsCacheBusy}"
                                                  Width="20"
                                                  Height="20"
                                                  Margin="0,0,10,0"

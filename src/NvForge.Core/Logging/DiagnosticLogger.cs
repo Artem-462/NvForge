@@ -5,8 +5,24 @@ namespace NvForge.Core.Logging;
 
 public sealed class DiagnosticLogger : IDiagnosticLogger
 {
+    public const int MaxEntries = 5000;
+
     private readonly object _syncRoot = new();
-    private readonly List<DiagnosticLogEntry> _entries = [];
+    private readonly Queue<DiagnosticLogEntry> _entries;
+    private readonly int _capacity;
+
+    public DiagnosticLogger(int capacity = MaxEntries)
+    {
+        if (capacity <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(capacity), "Log capacity must be positive.");
+        }
+
+        _capacity = capacity;
+        _entries = new Queue<DiagnosticLogEntry>(Math.Min(capacity, 256));
+    }
+
+    public int Capacity => _capacity;
 
     public IReadOnlyList<DiagnosticLogEntry> Entries
     {
@@ -19,7 +35,15 @@ public sealed class DiagnosticLogger : IDiagnosticLogger
         }
     }
 
+    /// <summary>
+    /// Raised after each log entry is appended. Always invoked outside <c>_syncRoot</c>
+    /// so subscribers cannot deadlock if they re-enter the logger.
+    /// </summary>
     public event EventHandler<DiagnosticLogEntry>? EntryLogged;
+
+    /// <summary>
+    /// Raised after entries are cleared. Always invoked outside <c>_syncRoot</c>.
+    /// </summary>
     public event EventHandler? LogsCleared;
 
     public void LogInfo(string category, string message) =>
@@ -68,7 +92,12 @@ public sealed class DiagnosticLogger : IDiagnosticLogger
 
         lock (_syncRoot)
         {
-            _entries.Add(entry);
+            while (_entries.Count >= _capacity)
+            {
+                _entries.Dequeue();
+            }
+
+            _entries.Enqueue(entry);
         }
 
         EntryLogged?.Invoke(this, entry);

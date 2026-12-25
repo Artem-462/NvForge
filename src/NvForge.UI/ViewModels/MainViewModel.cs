@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows;
@@ -139,24 +140,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         foreach (DiagnosticLogEntry entry in _logger.Entries)
         {
-            LogEntries.Add(entry);
+            AppendLogEntryCore(entry);
         }
 
         _logger.EntryLogged += OnLoggerEntryLogged;
         _logger.LogsCleared += OnLoggerLogsCleared;
         _localization.LanguageChanged += OnLanguageChanged;
         DriverStudio.DriverLookupStateChanged += OnDriverLookupStateChanged;
+        DriverStudio.SetupInstallerExited += OnSetupInstallerExited;
         ExperimentalLab.PropertyChanged += OnExperimentalLabPropertyChanged;
     }
+
+    private const int MaxRecentLogEntries = 6;
+    private const int LogDrainBatchSize = 200;
+
+    private readonly ConcurrentQueue<DiagnosticLogEntry> _pendingLogEntries = new();
+    private int _logDrainScheduled;
+    private int _pendingLogClear;
 
     public DriverStudioViewModel DriverStudio { get; }
     public SafeTweaksViewModel SafeTweaks { get; }
     public ExperimentalLabViewModel ExperimentalLab { get; }
 
     public ObservableCollection<DiagnosticLogEntry> LogEntries { get; } = [];
-
-    public IReadOnlyList<DiagnosticLogEntry> RecentLogEntries =>
-        LogEntries.TakeLast(6).Reverse().ToList();
+    public ObservableCollection<DiagnosticLogEntry> RecentLogEntries { get; } = [];
 
     public int LogCount => LogEntries.Count;
     public bool HasLogs => LogEntries.Count > 0;
@@ -243,7 +250,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public string GpuArchitectureDisplay => DiagnosticReport?.PrimaryGpu.Architecture is null or GpuArchitecture.Unknown
         ? _localization.GetString("Status_Unknown")
         : DiagnosticReport.PrimaryGpu.Architecture.ToDisplayName();
-    public string DriverVersionDisplay => DiagnosticReport?.PrimaryGpu.FormattedDriverVersion ?? "--";
+
+    public string DriverVersionDisplay
+    {
+        get
+        {
+            GpuInfo? gpu = DiagnosticReport?.PrimaryGpu;
+            if (gpu is null)
+            {
+                return "--";
+            }
+
+            if (string.Equals(gpu.FormattedDriverVersion, "Unknown", StringComparison.OrdinalIgnoreCase) &&
+                NvidiaDriverVersionFormatter.IsMicrosoftBasicDisplayVersion(gpu.RawDriverVersion))
+            {
+                return _localization.GetString("GpuCard_DriverBasicAdapter");
+            }
+
+            return gpu.FormattedDriverVersion;
+        }
+    }
+
     public string RawDriverVersionDisplay => DiagnosticReport?.PrimaryGpu.RawDriverVersion ?? "--";
     public string DriverDateDisplay => DiagnosticReport?.PrimaryGpu.DriverDate ?? "--";
     public string VramDisplay => DiagnosticReport?.PrimaryGpu.VramFormatted ?? "--";
@@ -385,23 +412,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnIsExperimentalLabEnabledChanged(bool value)
     {
-        AppSettings current = _settingsService.Load();
-        _settingsService.Save(current with
+        _ = Task.Run(() =>
         {
-            SchemaVersion = 1,
-            EnableExperimentalLab = value
+            AppSettings current = _settingsService.Load();
+            _settingsService.Save(current with
+            {
+                SchemaVersion = 1,
+                EnableExperimentalLab = value
+            });
         });
 
         _logger.LogInfo("Settings", $"Experimental Lab opt-in set to {(value ? "ON" : "OFF")}.");
 
         if (!value && CurrentSection == NavSection.ExperimentalLab)
         {
-            ExperimentalLab.EnsureSafeHardwareShutdown();
+            _ = Task.Run(() => ExperimentalLab.EnsureSafeHardwareShutdown());
             Navigate(NavSection.About);
         }
         else if (!value)
         {
-            ExperimentalLab.EnsureSafeHardwareShutdown();
+            _ = Task.Run(() => ExperimentalLab.EnsureSafeHardwareShutdown());
             ExperimentalLab.SetViewActive(false);
         }
         else
@@ -648,40 +678,119 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnLoggerEntryLogged(object? sender, DiagnosticLogEntry entry)
     {
-        if (_dispatcher.CheckAccess())
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Fast path for synchronous calls already on the UI thread with no queued background backlog.
+        if (_dispatcher.CheckAccess() &&
+            _pendingLogEntries.IsEmpty &&
+            Volatile.Read(ref _pendingLogClear) == 0)
         {
             AppendLogEntry(entry);
+            return;
         }
-        else
+
+        _pendingLogEntries.Enqueue(entry);
+        ScheduleLogDrain();
+    }
+
+    private void OnLoggerLogsCleared(object? sender, EventArgs e)
+    {
+        if (_disposed)
         {
-            _dispatcher.BeginInvoke(() => AppendLogEntry(entry));
+            return;
+        }
+
+        while (_pendingLogEntries.TryDequeue(out _))
+        {
+        }
+
+        if (_dispatcher.CheckAccess() &&
+            Volatile.Read(ref _pendingLogClear) == 0)
+        {
+            ClearLogCollection();
+            return;
+        }
+
+        Interlocked.Exchange(ref _pendingLogClear, 1);
+        ScheduleLogDrain();
+    }
+
+    private void ScheduleLogDrain()
+    {
+        if (_disposed || Interlocked.CompareExchange(ref _logDrainScheduled, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _ = _dispatcher.InvokeAsync(DrainPendingLogs, DispatcherPriority.Background);
+    }
+
+    private void DrainPendingLogs()
+    {
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (Interlocked.Exchange(ref _pendingLogClear, 0) == 1)
+            {
+                ClearLogCollection();
+            }
+
+            int processed = 0;
+            while (processed < LogDrainBatchSize && _pendingLogEntries.TryDequeue(out DiagnosticLogEntry? entry))
+            {
+                AppendLogEntryCore(entry);
+                processed++;
+            }
+
+            if (processed > 0)
+            {
+                OnPropertyChanged(nameof(LogCount));
+                OnPropertyChanged(nameof(HasLogs));
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _logDrainScheduled, 0);
+            if (!_disposed && (!_pendingLogEntries.IsEmpty || Volatile.Read(ref _pendingLogClear) == 1))
+            {
+                ScheduleLogDrain();
+            }
         }
     }
 
     private void AppendLogEntry(DiagnosticLogEntry entry)
     {
-        LogEntries.Add(entry);
-        OnPropertyChanged(nameof(RecentLogEntries));
+        AppendLogEntryCore(entry);
         OnPropertyChanged(nameof(LogCount));
         OnPropertyChanged(nameof(HasLogs));
     }
 
-    private void OnLoggerLogsCleared(object? sender, EventArgs e)
+    private void AppendLogEntryCore(DiagnosticLogEntry entry)
     {
-        if (_dispatcher.CheckAccess())
+        while (LogEntries.Count >= DiagnosticLogger.MaxEntries)
         {
-            ClearLogCollection();
+            LogEntries.RemoveAt(0);
         }
-        else
+
+        LogEntries.Add(entry);
+        RecentLogEntries.Insert(0, entry);
+        while (RecentLogEntries.Count > MaxRecentLogEntries)
         {
-            _dispatcher.BeginInvoke(ClearLogCollection);
+            RecentLogEntries.RemoveAt(RecentLogEntries.Count - 1);
         }
     }
 
     private void ClearLogCollection()
     {
         LogEntries.Clear();
-        OnPropertyChanged(nameof(RecentLogEntries));
+        RecentLogEntries.Clear();
         OnPropertyChanged(nameof(LogCount));
         OnPropertyChanged(nameof(HasLogs));
     }
@@ -734,6 +843,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RaiseDriverUpdatePropertiesChanged();
     }
 
+    private void OnSetupInstallerExited(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_dispatcher.CheckAccess())
+        {
+            _ = RefreshDiagnosticsAsync();
+        }
+        else
+        {
+            _ = _dispatcher.InvokeAsync(() => _ = RefreshDiagnosticsAsync(), DispatcherPriority.Background);
+        }
+    }
+
     private void OnExperimentalLabPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ExperimentalLabViewModel.IsCustomFanCurveActive))
@@ -769,6 +895,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _logger.LogsCleared -= OnLoggerLogsCleared;
         _localization.LanguageChanged -= OnLanguageChanged;
         DriverStudio.DriverLookupStateChanged -= OnDriverLookupStateChanged;
+        DriverStudio.SetupInstallerExited -= OnSetupInstallerExited;
         ExperimentalLab.PropertyChanged -= OnExperimentalLabPropertyChanged;
         DriverStudio.Dispose();
         SafeTweaks.GameProfiles.Dispose();

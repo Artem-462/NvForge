@@ -10,6 +10,11 @@ namespace NvForge.Core.Localization;
 public sealed class LocalizationService : ILocalizationService
 {
     private static readonly string[] DefaultSupportedLanguages = ["en", "ru", "uk"];
+    private static readonly JsonSerializerOptions LocaleJsonOptions = new()
+    {
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
 
     private readonly string _localesDirectory;
     private readonly string _defaultLanguage;
@@ -152,11 +157,7 @@ public sealed class LocalizationService : ILocalizationService
     {
         Dictionary<string, string>? raw = JsonSerializer.Deserialize<Dictionary<string, string>>(
             stream,
-            new JsonSerializerOptions
-            {
-                ReadCommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true
-            });
+            LocaleJsonOptions);
 
         if (raw is null)
         {

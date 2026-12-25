@@ -1,7 +1,10 @@
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
+using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using NvForge.Core;
 using NvForge.Core.DriverCatalog;
@@ -28,34 +31,73 @@ namespace NvForge.UI;
 /// </summary>
 public partial class App : Application
 {
+    private const string SingleInstanceMutexName = @"Local\NvForge_SingleInstance";
+
+    private Mutex? _singleInstanceMutex;
+    private bool _ownsSingleInstanceMutex;
     private DiagnosticLogger? _logger;
     private MainViewModel? _mainViewModel;
     private NativeNvApiDrsClient? _nvApiDrsClient;
     private NativeNvmlClient? _nvmlClient;
     private GpuTuningService? _gpuTuningService;
+    private NvidiaDriverCatalogService? _catalogService;
     private HttpClient? _catalogHttpClient;
     private HttpClient? _downloadHttpClient;
     private string? _crashLogPath;
+    private int _dispatcherErrorHandling;
     private bool _hooksSubscribed;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        ApplicationThemeManager.Apply(ApplicationTheme.Dark, Wpf.Ui.Controls.WindowBackdropType.Mica, updateAccent: true);
-        ThemePaletteManager.Apply(isDark: true);
+        bool isStartupMode = e.Args.Any(arg =>
+            string.Equals(arg, WindowsStartupTaskManager.StartupArgument, StringComparison.OrdinalIgnoreCase));
 
         string localesDir = Path.Combine(AppContext.BaseDirectory, "Locales");
         Assembly uiAssembly = typeof(App).Assembly;
         var localization = new LocalizationService(
             localesDir,
             lang => uiAssembly.GetManifestResourceStream($"NvForge.UI.Locales.{lang}.json"));
+
+        _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
+        _ownsSingleInstanceMutex = createdNew;
+        if (!createdNew)
+        {
+            if (!isStartupMode)
+            {
+                string uiLang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+                if (uiLang is "ru" or "uk")
+                {
+                    localization.SetLanguage(uiLang);
+                }
+
+                MessageBox.Show(
+                    localization.GetString("App_AlreadyRunningMessage"),
+                    localization.GetString("App_AlreadyRunningTitle"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+
+            _singleInstanceMutex.Dispose();
+            _singleInstanceMutex = null;
+            Shutdown(0);
+            return;
+        }
+
+        ApplicationThemeManager.Apply(ApplicationTheme.Dark, Wpf.Ui.Controls.WindowBackdropType.Mica, updateAccent: true);
+        ThemePaletteManager.Apply(isDark: true);
+
         LocalizationHolder.Initialize(localization);
 
         string appVersion = AppVersionInfo.GetVersion(uiAssembly);
 
         _logger = new DiagnosticLogger();
-        _logger.LogInfo("App", $"NvForge v{appVersion} initialized in Dry-Run Mode (Safe Preview).");
+        _logger.LogInfo(
+            "App",
+            isStartupMode
+                ? $"NvForge v{appVersion} launched with --startup (minimized logon tuning flow)."
+                : $"NvForge v{appVersion} initialized in Dry-Run Mode (Safe Preview).");
 
         var envProvider = new WindowsEnvironmentPathProvider();
         var privilegeChecker = new WindowsPrivilegeChecker();
@@ -72,7 +114,7 @@ public partial class App : Application
         _nvApiDrsClient = new NativeNvApiDrsClient();
         _nvmlClient = new NativeNvmlClient();
         var authenticodeVerifier = new WindowsAuthenticodeVerifier();
-        _crashLogPath = Path.Combine(envProvider.LocalAppData, "NvForge", "Logs", "crash_diagnostics.log");
+        _crashLogPath = CrashLogWriter.GetDefaultCrashLogPath(envProvider);
 
         var settingsService = new AppSettingsService(fileSystem, envProvider, _logger);
         var diagnosticService = new HardwareDiagnosticService(_logger, appVersion);
@@ -123,7 +165,19 @@ public partial class App : Application
             privilegeChecker,
             _logger,
             env: envProvider);
-        _gpuTuningService.RecoverFromUncleanShutdownIfNeeded();
+
+        var startupTuningStore = new StartupTuningStore(fileSystem, envProvider, _logger);
+        var startupTaskManager = new WindowsStartupTaskManager(commandRunner, privilegeChecker, envProvider, _logger);
+        var crashEventReader = new SystemCrashEventReader(commandRunner, _logger);
+        var keyBypassChecker = new WindowsStartupKeyBypassChecker();
+        var startupSafetyGuard = new StartupSafetyGuard(
+            startupTuningStore,
+            _gpuTuningService,
+            startupTaskManager,
+            crashEventReader,
+            keyBypassChecker,
+            privilegeChecker,
+            _logger);
 
         var presentMonCsvParser = new PresentMonCsvParser(_logger);
         var presentMonCaptureService = new PresentMonCaptureService(
@@ -156,7 +210,7 @@ public partial class App : Application
         };
         _downloadHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd($"NvForge/{appVersion}");
 
-        var catalogService = new NvidiaDriverCatalogService(_catalogHttpClient, _logger);
+        _catalogService = new NvidiaDriverCatalogService(_catalogHttpClient, _logger);
         var downloadService = new NvidiaDriverDownloadService(
             _downloadHttpClient,
             envProvider,
@@ -174,7 +228,7 @@ public partial class App : Application
             purgeService,
             stripperService,
             cacheService,
-            catalogService,
+            _catalogService,
             downloadService,
             shellLauncher,
             bootModeProvider,
@@ -213,7 +267,10 @@ public partial class App : Application
             privilegeChecker,
             localization,
             _logger,
-            Dispatcher);
+            Dispatcher,
+            startupTuningStore,
+            startupTaskManager,
+            () => Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "NvForge.exe"));
 
         var experimentalLabVm = new ExperimentalLabViewModel(
             nvmlTelemetryService,
@@ -239,21 +296,25 @@ public partial class App : Application
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
         _hooksSubscribed = true;
-
-        DispatcherUnhandledException += (_, args) =>
-        {
-            string detail = args.Exception.ToString();
-            _logger.LogError("App", $"Unhandled UI exception: {detail}");
-            AppendCrashLog("DispatcherUnhandledException", detail);
-            args.Handled = true;
-        };
 
         var mainWindow = new MainWindow(_mainViewModel);
         MainWindow = mainWindow;
-        mainWindow.Show();
-
-        _ = _mainViewModel.RefreshDiagnosticsCommand.ExecuteAsync(null);
+        if (isStartupMode)
+        {
+            mainWindow.WindowState = WindowState.Minimized;
+            mainWindow.ShowActivated = false;
+            mainWindow.Show();
+            _ = ExecuteStartupProfileFlowAsync(startupSafetyGuard, powerFanTuningVm);
+        }
+        else
+        {
+            mainWindow.Show();
+            _ = Task.Run(() => _gpuTuningService?.RecoverFromUncleanShutdownIfNeeded());
+            _ = _mainViewModel.RefreshDiagnosticsCommand.ExecuteAsync(null);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -263,10 +324,30 @@ public partial class App : Application
         _gpuTuningService?.EnsureSafeShutdown();
         _gpuTuningService?.Dispose();
         _nvApiDrsClient?.Dispose();
+        _catalogService?.Dispose();
         _catalogHttpClient?.Dispose();
         _downloadHttpClient?.Dispose();
         // Dispose NVML strictly last so fan restoration always executes against a live handle.
         _nvmlClient?.Dispose();
+
+        if (_singleInstanceMutex is not null)
+        {
+            if (_ownsSingleInstanceMutex)
+            {
+                try
+                {
+                    _singleInstanceMutex.ReleaseMutex();
+                }
+                catch
+                {
+                    // Ignore release failure if already abandoned during shutdown.
+                }
+            }
+
+            _singleInstanceMutex.Dispose();
+            _singleInstanceMutex = null;
+        }
+
         base.OnExit(e);
     }
 
@@ -282,6 +363,43 @@ public partial class App : Application
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
         AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
+        TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+        DispatcherUnhandledException -= OnDispatcherUnhandledException;
+    }
+
+    private async Task ExecuteStartupProfileFlowAsync(
+        StartupSafetyGuard startupSafetyGuard,
+        PowerFanTuningViewModel powerFanTuningVm)
+    {
+        try
+        {
+            StartupGuardResult result = await Task.Run(() => startupSafetyGuard.ExecuteStartupAsync());
+            if (result.Outcome != StartupGuardOutcome.AppliedAndRunningFanCurve)
+            {
+                await Task.Run(() => _gpuTuningService?.RecoverFromUncleanShutdownIfNeeded());
+            }
+
+            await powerFanTuningVm.RefreshStartupStateAsync();
+
+            if (result.Outcome is StartupGuardOutcome.AppliedPowerLimitOnlyReadyToExit
+                or StartupGuardOutcome.NotEnabled
+                or StartupGuardOutcome.SkippedByKeyboardBypass
+                or StartupGuardOutcome.TrippedSafetyFuse)
+            {
+                _logger?.LogInfo("App", $"Startup flow completed ({result.Outcome}); exiting cleanly.");
+                _ = Dispatcher.InvokeAsync(() => Shutdown(0), DispatcherPriority.Background);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!string.IsNullOrWhiteSpace(_crashLogPath))
+            {
+                CrashLogWriter.WriteAtomicCrashReport(_crashLogPath, "StartupFlow", ex);
+            }
+
+            _logger?.LogError("App", $"Startup tuning flow failed: {ex.Message}");
+            _ = Dispatcher.InvokeAsync(() => Shutdown(0), DispatcherPriority.Background);
+        }
     }
 
     private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
@@ -306,34 +424,65 @@ public partial class App : Application
 
     private void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
     {
+        Exception? ex = e.ExceptionObject as Exception;
         string detail = e.ExceptionObject?.ToString() ?? "Unknown unhandled exception.";
-        _logger?.LogError("App", $"Unhandled domain exception (terminating={e.IsTerminating}): {detail}");
-        AppendCrashLog($"AppDomain.UnhandledException (terminating={e.IsTerminating})", detail);
+        if (!string.IsNullOrWhiteSpace(_crashLogPath))
+        {
+            CrashLogWriter.WriteAtomicCrashReport(
+                _crashLogPath,
+                $"AppDomain.UnhandledException (terminating={e.IsTerminating})",
+                ex,
+                detail);
+        }
+
+        if (!e.IsTerminating)
+        {
+            _logger?.LogError("App", $"Unhandled domain exception: {detail}");
+        }
+
         _gpuTuningService?.EnsureSafeShutdown();
     }
 
-    private void AppendCrashLog(string source, string detail)
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_crashLogPath))
+        if (!string.IsNullOrWhiteSpace(_crashLogPath))
         {
+            CrashLogWriter.WriteAtomicCrashReport(_crashLogPath, "TaskScheduler.UnobservedTaskException", e.Exception);
+        }
+
+        _logger?.LogError("App", $"Unobserved task exception: {e.Exception}");
+        e.SetObserved();
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs args)
+    {
+        if (!string.IsNullOrWhiteSpace(_crashLogPath))
+        {
+            CrashLogWriter.WriteAtomicCrashReport(_crashLogPath, "DispatcherUnhandledException", args.Exception);
+        }
+
+        // Never swallow fatal or corrupted-state exceptions; restore Auto fans and allow clean crash reporting.
+        if (CrashLogWriter.IsFatalOrCorruptedStateException(args.Exception))
+        {
+            _gpuTuningService?.EnsureSafeShutdown();
+            args.Handled = false;
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _dispatcherErrorHandling, 1, 0) != 0)
+        {
+            args.Handled = true;
             return;
         }
 
         try
         {
-            string? dir = Path.GetDirectoryName(_crashLogPath);
-            if (!string.IsNullOrWhiteSpace(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-
-            File.AppendAllText(
-                _crashLogPath,
-                $"[{DateTime.UtcNow:O}] {source}{Environment.NewLine}{detail}{Environment.NewLine}{Environment.NewLine}");
+            _logger?.LogError("App", $"Unhandled UI exception: {args.Exception}");
+            args.Handled = true;
         }
-        catch
+        finally
         {
-            // Best-effort crash diagnostics write.
+            Volatile.Write(ref _dispatcherErrorHandling, 0);
         }
     }
 }

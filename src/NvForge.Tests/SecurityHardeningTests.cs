@@ -274,7 +274,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // Simulate tampering with extracted setup.exe after build and before UAC launch.
         setupValid = false;
-        vm.LaunchCleanSetupCommand.Execute(null);
+        await vm.LaunchCleanSetupCommand.ExecuteAsync(null);
 
         Assert.Equal(0, shellSpy.LaunchCount);
         Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));

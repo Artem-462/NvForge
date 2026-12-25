@@ -4,9 +4,11 @@ using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
+using NvForge.Core.Services;
 using NvForge.Core.Tweaks;
 
 namespace NvForge.UI.ViewModels;
@@ -51,10 +53,12 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
 
     private SafeTweaksSystemState? _lastState;
     private GpuArchitecture _primaryGpuArchitecture = GpuArchitecture.Unknown;
-    private bool _hasInitializedReadOnly;
+    private int _initStarted;
+    private int _operationInFlight;
     private string? _statusKey;
     private object[] _statusArgs = [];
     private string? _rawStatusMessage;
+    private IReadOnlyList<TweakFailureDetail> _lastFailures = Array.Empty<TweakFailureDetail>();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSystemAndGlobalTab))]
@@ -68,6 +72,10 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
     private bool _isDryRunMode = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanExecuteOperation))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshStateCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyTweaksCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RestoreBaselineCommand))]
     private bool _isBusy;
 
     [ObservableProperty]
@@ -187,6 +195,7 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
     public bool IsSystemAndGlobalTab => ActiveTab == SafeTweaksTab.SystemAndGlobal;
     public bool IsGameProfilesTab => ActiveTab == SafeTweaksTab.GameProfiles;
     public bool IsLiveMode => !IsDryRunMode;
+    public bool CanExecuteOperation => !IsBusy;
     public bool IsNvApiUnavailable => !IsNvApiAvailable;
     public bool HasNvidiaMsiDevices => DetectedNvidiaMsiDevices.Count > 0;
 
@@ -268,9 +277,24 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
 
     public string CurrentFpsLimitDisplay => _lastState is null || !_lastState.DriverProfile.IsNvApiAvailable
         ? _localization.GetString("Tweaks_NvApiShortUnavailable")
-        : (_lastState.DriverProfile.FrameRateLimitFps == 0
-            ? _localization.GetString("Tweaks_Opt_Off")
-            : $"{_lastState.DriverProfile.FrameRateLimitFps} FPS");
+        : (_lastState.DriverProfile.FrameRateLimitFps > 0
+            ? $"{_lastState.DriverProfile.FrameRateLimitFps} FPS"
+            : (_lastState.DriverProfile.RawBaseline.HasFrameRateLimiterV3 && _lastState.DriverProfile.RawBaseline.FrameRateLimiterV3Value > 0
+                ? $"{_lastState.DriverProfile.RawBaseline.FrameRateLimiterV3Value} FPS"
+                : _localization.GetString("Tweaks_Opt_Off")));
+
+    public bool HasHagsArchitectureHint => !string.IsNullOrWhiteSpace(HagsArchitectureHint);
+
+    public string HagsArchitectureHint => _primaryGpuArchitecture switch
+    {
+        GpuArchitecture.AdaLovelace or GpuArchitecture.Blackwell =>
+            _localization.GetString("Tweaks_Hags_ArchHint_AdaBlackwell"),
+        GpuArchitecture.Turing or GpuArchitecture.Ampere =>
+            _localization.GetString("Tweaks_Hags_ArchHint_TuringAmpere"),
+        GpuArchitecture.Maxwell or GpuArchitecture.Pascal or GpuArchitecture.Volta =>
+            _localization.GetString("Tweaks_Hags_ArchHint_Legacy"),
+        _ => string.Empty
+    };
 
     public string CurrentPowerManagementDisplay => _lastState is null || !_lastState.DriverProfile.IsNvApiAvailable
         ? _localization.GetString("Tweaks_NvApiShortUnavailable")
@@ -303,6 +327,8 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
         _primaryGpuArchitecture = primaryGpu is { IsDetected: true, IsNvidia: true }
             ? primaryGpu.Architecture
             : GpuArchitecture.Unknown;
+        OnPropertyChanged(nameof(HagsArchitectureHint));
+        OnPropertyChanged(nameof(HasHagsArchitectureHint));
         GameProfiles.UpdateGpuContext(primaryGpu);
     }
 
@@ -319,19 +345,19 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
     [RelayCommand]
     private async Task InitializeReadOnlyIfNeededAsync()
     {
-        if (_hasInitializedReadOnly)
+        if (IsBusy || Volatile.Read(ref _operationInFlight) != 0 ||
+            Interlocked.CompareExchange(ref _initStarted, 1, 0) != 0)
         {
             return;
         }
 
-        _hasInitializedReadOnly = true;
         await RefreshStateAsync();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteOperation))]
     private async Task RefreshStateAsync()
     {
-        if (IsBusy)
+        if (Interlocked.CompareExchange(ref _operationInFlight, 1, 0) != 0)
         {
             return;
         }
@@ -358,21 +384,22 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
         }
         finally
         {
+            Volatile.Write(ref _operationInFlight, 0);
             IsBusy = false;
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteOperation))]
     private async Task ApplyTweaksAsync()
     {
-        if (IsBusy)
-        {
-            return;
-        }
-
         if (!TryBuildDesiredConfig(out SafeTweaksDesiredConfig? desired, out string validationError))
         {
             SetRawStatus(validationError, isError: true);
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _operationInFlight, 1, 0) != 0)
+        {
             return;
         }
 
@@ -394,7 +421,12 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
             }
             else
             {
-                SetStatus("Tweaks_ApplyLiveComplete", isError: result.ErrorsCount > 0, result.AppliedCount, result.ErrorsCount);
+                SetStatusWithFailures(
+                    "Tweaks_ApplyLiveComplete",
+                    result.Failures,
+                    isError: result.ErrorsCount > 0,
+                    result.AppliedCount,
+                    result.ErrorsCount);
                 ShowRebootRecommendation = result.RebootRecommended;
 
                 SafeTweaksSystemState refreshed = await _tweaksService.ScanStateAsync();
@@ -406,19 +438,20 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            SetRawStatus(ex.Message, isError: true);
+            SetRawStatus(ErrorGuidanceResolver.ResolveFormatted(_localization, ex.Message, exception: ex), isError: true);
             _logger.LogError("SafeTweaks", $"Apply failed: {ex.Message}");
         }
         finally
         {
+            Volatile.Write(ref _operationInFlight, 0);
             IsBusy = false;
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteOperation))]
     private async Task RestoreBaselineAsync()
     {
-        if (IsBusy)
+        if (Interlocked.CompareExchange(ref _operationInFlight, 1, 0) != 0)
         {
             return;
         }
@@ -441,7 +474,12 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
             }
             else
             {
-                SetStatus("Tweaks_RestoreLiveComplete", isError: result.ErrorsCount > 0, result.RestoredCount, result.ErrorsCount);
+                SetStatusWithFailures(
+                    "Tweaks_RestoreLiveComplete",
+                    result.Failures,
+                    isError: result.ErrorsCount > 0,
+                    result.RestoredCount,
+                    result.ErrorsCount);
                 ShowRebootRecommendation = result.RebootRecommended;
 
                 SafeTweaksSystemState refreshed = await _tweaksService.ScanStateAsync();
@@ -454,11 +492,12 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            SetRawStatus(ex.Message, isError: true);
+            SetRawStatus(ErrorGuidanceResolver.ResolveFormatted(_localization, ex.Message, exception: ex), isError: true);
             _logger.LogError("SafeTweaks", $"Restore baseline failed: {ex.Message}");
         }
         finally
         {
+            Volatile.Write(ref _operationInFlight, 0);
             IsBusy = false;
         }
     }
@@ -496,7 +535,7 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ExportProfile()
+    private async Task ExportProfileAsync()
     {
         if (!TryBuildDesiredConfig(out SafeTweaksDesiredConfig? desired, out string validationError))
         {
@@ -518,14 +557,18 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
             return;
         }
 
+        string filePath = dialog.FileName;
         try
         {
-            string profileName = Path.GetFileNameWithoutExtension(dialog.FileName);
-            string json = SafeTweaksProfileSerializer.Serialize(desired!, profileName);
-            File.WriteAllText(dialog.FileName, json);
-            _logger.LogInfo("SafeTweaks", $"Exported JSON profile to '{dialog.FileName}'.");
+            await Task.Run(() =>
+            {
+                string profileName = Path.GetFileNameWithoutExtension(filePath);
+                string json = SafeTweaksProfileSerializer.Serialize(desired!, profileName);
+                WindowsFileSystemOperator.WriteTextAtomically(filePath, json);
+            });
+            _logger.LogInfo("SafeTweaks", $"Exported JSON profile to '{filePath}'.");
 
-            SetStatus("Tweaks_ExportSuccess", isError: false, dialog.FileName);
+            SetStatus("Tweaks_ExportSuccess", isError: false, filePath);
         }
         catch (Exception ex)
         {
@@ -535,7 +578,7 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ImportProfile()
+    private async Task ImportProfileAsync()
     {
         var dialog = new OpenFileDialog
         {
@@ -549,19 +592,23 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
             return;
         }
 
+        string filePath = dialog.FileName;
         try
         {
-            string json = File.ReadAllText(dialog.FileName);
-            ProfileValidationResult validation = SafeTweaksProfileSerializer.DeserializeAndValidate(json);
+            ProfileValidationResult validation = await Task.Run(() =>
+            {
+                string json = File.ReadAllText(filePath);
+                return SafeTweaksProfileSerializer.DeserializeAndValidate(json);
+            });
             if (!validation.IsValid || validation.Config is null)
             {
                 SetStatus("Tweaks_ImportInvalid", isError: true, validation.ErrorMessage);
-                _logger.LogWarning("SafeTweaks", $"Rejected invalid profile '{dialog.FileName}': {validation.ErrorMessage}");
+                _logger.LogWarning("SafeTweaks", $"Rejected invalid profile '{filePath}': {validation.ErrorMessage}");
                 return;
             }
 
             ApplyDesiredConfigToUi(validation.Config);
-            _logger.LogInfo("SafeTweaks", $"Imported profile '{validation.ProfileName}' from '{dialog.FileName}' into pending selection.");
+            _logger.LogInfo("SafeTweaks", $"Imported profile '{validation.ProfileName}' from '{filePath}' into pending selection.");
 
             SetStatus("Tweaks_ImportSuccess", isError: false, validation.ProfileName);
         }
@@ -604,6 +651,8 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
         OnPropertyChanged(nameof(NvApiStatusText));
         OnPropertyChanged(nameof(ApplyButtonText));
         OnPropertyChanged(nameof(RestoreBaselineButtonText));
+        OnPropertyChanged(nameof(HagsArchitectureHint));
+        OnPropertyChanged(nameof(HasHagsArchitectureHint));
         RaiseCurrentValueProperties();
         RefreshStatusBanner();
         GameProfiles.RefreshLocalizedTexts();
@@ -611,9 +660,19 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
 
     private void SetStatus(string key, bool isError, params object[] args)
     {
+        SetStatusWithFailures(key, Array.Empty<TweakFailureDetail>(), isError, args);
+    }
+
+    private void SetStatusWithFailures(
+        string key,
+        IReadOnlyList<TweakFailureDetail> failures,
+        bool isError,
+        params object[] args)
+    {
         _statusKey = key;
         _statusArgs = args;
         _rawStatusMessage = null;
+        _lastFailures = failures ?? Array.Empty<TweakFailureDetail>();
         IsStatusError = isError;
         HasStatusMessage = true;
         RefreshStatusBanner();
@@ -624,6 +683,7 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
         _statusKey = null;
         _statusArgs = [];
         _rawStatusMessage = message;
+        _lastFailures = Array.Empty<TweakFailureDetail>();
         IsStatusError = isError;
         HasStatusMessage = true;
         StatusMessage = message;
@@ -633,9 +693,26 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
     {
         if (!string.IsNullOrWhiteSpace(_statusKey))
         {
-            StatusMessage = _statusArgs.Length > 0
+            string baseMessage = _statusArgs.Length > 0
                 ? _localization.Format(_statusKey, _statusArgs)
                 : _localization.GetString(_statusKey);
+
+            if (_lastFailures.Count > 0)
+            {
+                var parts = new List<string>(_lastFailures.Count);
+                foreach (TweakFailureDetail failure in _lastFailures)
+                {
+                    string tweakName = _localization.GetString(failure.TweakKey);
+                    string guidance = ErrorGuidanceResolver.ResolveFormatted(_localization, failure.RawError, failure.ErrorCode);
+                    parts.Add($"{tweakName}: {guidance}");
+                }
+
+                StatusMessage = $"{baseMessage}{Environment.NewLine}{string.Join(Environment.NewLine, parts)}";
+            }
+            else
+            {
+                StatusMessage = baseMessage;
+            }
         }
         else if (_rawStatusMessage is not null)
         {

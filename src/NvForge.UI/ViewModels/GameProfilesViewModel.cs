@@ -5,9 +5,11 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
 using NvForge.Core.Abstractions;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Localization;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
+using NvForge.Core.Services;
 using NvForge.Core.Tweaks.GameProfiles;
 
 namespace NvForge.UI.ViewModels;
@@ -76,7 +78,7 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
     private string? _statusKey;
     private object[] _statusArgs = [];
     private string? _rawStatusMessage;
-    private bool _hasInitializedReadOnly;
+    private int _initStarted;
     private bool _isSyncingControls;
     private bool _disposed;
 
@@ -407,12 +409,11 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     private async Task InitializeReadOnlyIfNeededAsync()
     {
-        if (_hasInitializedReadOnly)
+        if (IsBusy || Interlocked.CompareExchange(ref _initStarted, 1, 0) != 0)
         {
             return;
         }
 
-        _hasInitializedReadOnly = true;
         await ScanGamesAsync();
     }
 
@@ -499,7 +500,9 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        (bool ok, DiscoveredGame? added, string error) = _discoveryService.AddCustomGame(dialog.FileName);
+        string selectedExePath = dialog.FileName;
+        (bool ok, DiscoveredGame? added, string error) = await Task.Run(() =>
+            _discoveryService.AddCustomGame(selectedExePath));
         if (!ok || added is null)
         {
             SetStatus("GameProf_AddCustomError", isError: true, error);
@@ -526,7 +529,8 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        if (_discoveryService.RemoveCustomGame(item.ExecutableName))
+        bool removed = await Task.Run(() => _discoveryService.RemoveCustomGame(item.ExecutableName));
+        if (removed)
         {
             SetStatus("GameProf_RemoveCustomSuccess", isError: false, item.Name);
             await ScanGamesAsync();
@@ -588,7 +592,7 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
 
             if (!result.Succeeded)
             {
-                SetStatus("GameProf_ApplyFailed", isError: true, result.SummaryMessage);
+                SetStatus("GameProf_ApplyFailed", isError: true, ErrorGuidanceResolver.ResolveFormatted(_localization, result.SummaryMessage));
                 return;
             }
 
@@ -637,7 +641,7 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
 
             if (!result.Succeeded)
             {
-                SetStatus("GameProf_ResetFailed", isError: true, result.SummaryMessage);
+                SetStatus("GameProf_ResetFailed", isError: true, ErrorGuidanceResolver.ResolveFormatted(_localization, result.SummaryMessage));
                 return;
             }
 
@@ -663,7 +667,7 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
     }
 
     [RelayCommand]
-    private void ExportNip()
+    private async Task ExportNipAsync()
     {
         if (SelectedGame is null)
         {
@@ -689,14 +693,21 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
             return;
         }
 
+        string filePath = dialog.FileName;
+        DiscoveredGame gameModel = SelectedGame.Model;
+        GameProfileInspectionState? inspection = _currentInspection;
         try
         {
-            NipProfileDocument doc = _profileService.BuildExportDocument(SelectedGame.Model, _currentInspection, desired!);
-            string xml = NipProfileSerializer.Serialize(doc);
-            File.WriteAllText(dialog.FileName, xml);
+            NipProfileDocument doc = await Task.Run(() =>
+            {
+                NipProfileDocument built = _profileService.BuildExportDocument(gameModel, inspection, desired!);
+                string xml = NipProfileSerializer.Serialize(built);
+                WindowsFileSystemOperator.WriteTextAtomically(filePath, xml);
+                return built;
+            });
 
-            _logger.LogInfo("GameProfiles.NIP", $"Exported .nip profile '{doc.ProfileName}' ({doc.Settings.Count} settings) to '{dialog.FileName}'.");
-            SetStatus("GameProf_NipExportSuccess", isError: false, doc.Settings.Count, dialog.FileName);
+            _logger.LogInfo("GameProfiles.NIP", $"Exported .nip profile '{doc.ProfileName}' ({doc.Settings.Count} settings) to '{filePath}'.");
+            SetStatus("GameProf_NipExportSuccess", isError: false, doc.Settings.Count, filePath);
         }
         catch (Exception ex)
         {
@@ -706,7 +717,7 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
     }
 
     [RelayCommand]
-    private void ImportNip()
+    private async Task ImportNipAsync()
     {
         var dialog = new OpenFileDialog
         {
@@ -720,16 +731,17 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        NipParseResult parsed = NipProfileSerializer.ParseFromFile(dialog.FileName, _fileSystem);
+        string filePath = dialog.FileName;
+        NipParseResult parsed = await Task.Run(() => NipProfileSerializer.ParseFromFile(filePath, _fileSystem));
         if (!parsed.IsValid || parsed.Profiles.Count == 0)
         {
-            _logger.LogWarning("GameProfiles.NIP", $"Rejected invalid .nip file '{dialog.FileName}': {parsed.ErrorMessage}");
+            _logger.LogWarning("GameProfiles.NIP", $"Rejected invalid .nip file '{filePath}': {parsed.ErrorMessage}");
             SetStatus("GameProf_NipImportInvalid", isError: true, parsed.ErrorMessage);
             return;
         }
 
         _pendingNipProfiles = parsed.Profiles;
-        _pendingNipFileName = Path.GetFileName(dialog.FileName);
+        _pendingNipFileName = Path.GetFileName(filePath);
         _pendingNipProfileCount = parsed.Profiles.Count;
         _pendingNipSettingCount = parsed.Profiles.Sum(p => p.Settings.Count);
         IsNipImportPreviewVisible = true;
@@ -764,7 +776,7 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
 
             if (!result.Succeeded)
             {
-                SetStatus("GameProf_ApplyFailed", isError: true, result.SummaryMessage);
+                SetStatus("GameProf_ApplyFailed", isError: true, ErrorGuidanceResolver.ResolveFormatted(_localization, result.SummaryMessage));
                 return;
             }
 
@@ -844,23 +856,23 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
         {
             try
             {
+                // Cancel only; InspectSelectedGameAsync owns disposing its CTS after the async call exits.
                 previous.Cancel();
             }
             catch (ObjectDisposedException)
             {
                 // Already disposed by a completing inspection.
             }
-
-            previous.Dispose();
         }
     }
 
     private async Task InspectSelectedGameAsync(GameListItemViewModel targetItem, CancellationTokenSource cts)
     {
+        CancellationToken token = cts.Token;
         IsBusy = true;
         try
         {
-            await InspectGameCoreAsync(targetItem.Model, cts.Token);
+            await InspectGameCoreAsync(targetItem.Model, token);
         }
         catch (OperationCanceledException)
         {
@@ -868,7 +880,7 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
         }
         catch (Exception ex)
         {
-            if (!cts.IsCancellationRequested && ReferenceEquals(_selectionInspectCts, cts))
+            if (!token.IsCancellationRequested && ReferenceEquals(_selectionInspectCts, cts))
             {
                 _logger.LogWarning("GameProfiles", $"Failed to inspect DRS profile for '{targetItem.Name}': {ex.Message}");
             }
@@ -877,8 +889,11 @@ public sealed partial class GameProfilesViewModel : ObservableObject, IDisposabl
         {
             if (ReferenceEquals(_selectionInspectCts, cts))
             {
+                _selectionInspectCts = null;
                 IsBusy = false;
             }
+
+            cts.Dispose();
         }
     }
 

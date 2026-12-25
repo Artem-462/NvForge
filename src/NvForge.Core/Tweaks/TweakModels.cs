@@ -147,6 +147,11 @@ public sealed record TweakBaselineSnapshot
     public DriverProfileRawBaseline? DriverProfileRaw { get; init; }
 }
 
+public sealed record TweakFailureDetail(
+    string TweakKey,
+    string RawError,
+    int? ErrorCode = null);
+
 public sealed record SafeTweaksApplyResult
 {
     public bool WasDryRun { get; init; }
@@ -159,6 +164,7 @@ public sealed record SafeTweaksApplyResult
     public int ErrorsCount { get; init; }
     public bool RebootRecommended { get; init; }
     public string SummaryMessage { get; init; } = string.Empty;
+    public IReadOnlyList<TweakFailureDetail> Failures { get; init; } = Array.Empty<TweakFailureDetail>();
 }
 
 public sealed record SafeTweaksRestoreResult
@@ -172,6 +178,7 @@ public sealed record SafeTweaksRestoreResult
     public int ErrorsCount { get; init; }
     public bool RebootRecommended { get; init; }
     public string SummaryMessage { get; init; } = string.Empty;
+    public IReadOnlyList<TweakFailureDetail> Failures { get; init; } = Array.Empty<TweakFailureDetail>();
 }
 
 public sealed record SafeTweaksProfileDocument

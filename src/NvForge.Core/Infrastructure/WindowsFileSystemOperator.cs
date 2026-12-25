@@ -143,17 +143,51 @@ public sealed class WindowsFileSystemOperator : IFileSystemOperator
         Directory.CreateDirectory(path);
     }
 
-    public string ReadAllText(string path) => File.ReadAllText(path);
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    public void WriteAllText(string path, string contents)
+    public string ReadAllText(string path) => File.ReadAllText(path, Encoding.UTF8);
+
+    public void WriteAllText(string path, string contents) => WriteTextAtomically(path, contents);
+
+    public static void WriteTextAtomically(string path, string contents)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
         string? parent = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(parent))
         {
             Directory.CreateDirectory(parent);
         }
 
-        File.WriteAllText(path, contents);
+        string tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.None))
+            using (var writer = new StreamWriter(stream, Utf8NoBom))
+            {
+                writer.Write(contents);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // Ignore temp cleanup failure on write error.
+            }
+
+            throw;
+        }
     }
 
     public void CopyFile(string sourcePath, string destinationPath, bool overwrite = true)

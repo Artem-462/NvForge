@@ -12,7 +12,8 @@ public static class SafeTweaksPresets
         architecture is GpuArchitecture.Turing or
                         GpuArchitecture.Ampere or
                         GpuArchitecture.AdaLovelace or
-                        GpuArchitecture.Blackwell;
+                        GpuArchitecture.Blackwell or
+                        GpuArchitecture.Hopper;
 
     public static bool IsDriverDefaultMsiEnabledForDeviceName(string? deviceName) =>
         !string.IsNullOrWhiteSpace(deviceName) &&

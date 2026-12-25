@@ -1,14 +1,17 @@
 using System.Diagnostics;
+using System.Text;
 using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
 /// <summary>
-/// Runs OS commands via ProcessStartInfo with timeout and redirected stdout/stderr capture.
+/// Runs OS commands via ProcessStartInfo with timeout and bounded redirected stdout/stderr capture.
 /// </summary>
 public sealed class WindowsSystemCommandRunner : ISystemCommandRunner
 {
+    public const int MaxOutputBytesPerStream = 16 * 1024 * 1024;
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(120);
+    private const int StreamReadChunkChars = 8192;
 
     public Task<CommandExecutionResult> RunAsync(
         string fileName,
@@ -83,12 +86,12 @@ public sealed class WindowsSystemCommandRunner : ISystemCommandRunner
             return new CommandExecutionResult(-1, string.Empty, $"Failed to start '{startInfo.FileName}'.");
         }
 
-        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        Task<string> stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
-
         TimeSpan effectiveTimeout = timeout ?? DefaultTimeout;
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(effectiveTimeout);
+
+        Task<string> stdoutTask = ReadStreamBoundedAsync(process.StandardOutput, MaxOutputBytesPerStream, timeoutCts.Token);
+        Task<string> stderrTask = ReadStreamBoundedAsync(process.StandardError, MaxOutputBytesPerStream, timeoutCts.Token);
 
         try
         {
@@ -109,6 +112,54 @@ public sealed class WindowsSystemCommandRunner : ISystemCommandRunner
             TryKillProcess(process);
             throw;
         }
+    }
+
+    internal static async Task<string> ReadStreamBoundedAsync(
+        TextReader reader,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        var sb = new StringBuilder();
+        char[] buffer = new char[StreamReadChunkChars];
+        int totalBytes = 0;
+
+        while (true)
+        {
+            int read = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false);
+            if (read <= 0)
+            {
+                break;
+            }
+
+            if (totalBytes < maxBytes)
+            {
+                int remainingBytes = maxBytes - totalBytes;
+                int chunkBytes = Encoding.UTF8.GetByteCount(buffer, 0, read);
+                if (chunkBytes <= remainingBytes)
+                {
+                    sb.Append(buffer, 0, read);
+                    totalBytes += chunkBytes;
+                }
+                else
+                {
+                    // Append character-by-character up to the byte limit, then drain remaining pipe bytes.
+                    for (int i = 0; i < read; i++)
+                    {
+                        int charBytes = Encoding.UTF8.GetByteCount(buffer, i, 1);
+                        if (totalBytes + charBytes > maxBytes)
+                        {
+                            totalBytes = maxBytes;
+                            break;
+                        }
+
+                        sb.Append(buffer[i]);
+                        totalBytes += charBytes;
+                    }
+                }
+            }
+        }
+
+        return sb.ToString();
     }
 
     private static void TryKillProcess(Process process)

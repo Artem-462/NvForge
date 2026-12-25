@@ -13,27 +13,36 @@ public sealed class HagsTweak
     public const string HwSchModeValueName = "HwSchMode";
     public const int DisabledValue = 1;
     public const int EnabledValue = 2;
+    public const int Windows11MinBuild = 22000;
 
     private readonly IRegistryOperator _registry;
     private readonly IDiagnosticLogger _logger;
+    private readonly Func<int> _osBuildProvider;
 
-    public HagsTweak(IRegistryOperator registry, IDiagnosticLogger logger)
+    public HagsTweak(
+        IRegistryOperator registry,
+        IDiagnosticLogger logger,
+        Func<int>? osBuildProvider = null)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _osBuildProvider = osBuildProvider ?? (() => Environment.OSVersion.Version.Build);
     }
 
     public HagsTweakState Inspect()
     {
         int? raw = ReadInt(_registry.GetValue(RegistryHiveKind.LocalMachine, GraphicsDriversPath, HwSchModeValueName));
-        return new HagsTweakState(IsEnabled: raw == EnabledValue, RawHwSchMode: raw);
+        bool isEnabled = raw.HasValue
+            ? raw.Value == EnabledValue
+            : _osBuildProvider() >= Windows11MinBuild;
+        return new HagsTweakState(IsEnabled: isEnabled, RawHwSchMode: raw);
     }
 
     public bool Apply(bool enableHags, bool isDryRun)
     {
         HagsTweakState current = Inspect();
         int desired = enableHags ? EnabledValue : DisabledValue;
-        if (current.RawHwSchMode == desired)
+        if (current.RawHwSchMode == desired || (current.RawHwSchMode is null && current.IsEnabled == enableHags))
         {
             return false;
         }

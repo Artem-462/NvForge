@@ -30,6 +30,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
     private const uint NvApiIdDrsEnumApplications = 0x7FA2173Au;
     private const uint NvApiIdDrsGetProfileInfo = 0x61CD6FD6u;
     private const uint NvApiIdDrsEnumSettings = 0xAE3039DAu;
+    private const uint NvApiIdDrsGetSettingNameFromId = 0xD61CBE6Eu;
 
     private const int NvApiOk = 0;
     private const int NvApiEndEnumeration = -7;
@@ -43,6 +44,8 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
     private const int NvApiUnicodeStringMaxBytes = NvApiUnicodeStringMaxChars * 2;
     private const uint NvDrsDwordType = 0;
     private const uint NvDrsBinaryType = 1;
+    private const uint NvDrsAnsiStringType = 2;
+    private const uint NvDrsUnicodeStringType = 3;
     private const int MaxBinarySettingBytes = 4096;
     private const uint MaxEnumAppsBatch = 512;
     private const uint MaxEnumSettingsBatch = 2048;
@@ -171,7 +174,11 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int NvApiDrsEnumSettingsDelegate(nint hSession, nint hProfile, uint startIndex, ref uint settingsCount, nint pSetting);
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvApiDrsGetSettingNameFromIdDelegate(uint settingId, nint pSettingName);
+
     private readonly object _sync = new();
+    private readonly Dictionary<uint, bool> _settingSupportCache = new();
     private nint _libraryHandle;
     private bool _initialized;
     private bool _disposed;
@@ -197,6 +204,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
     private NvApiDrsEnumApplicationsDelegate? _enumApplications;
     private NvApiDrsGetProfileInfoDelegate? _getProfileInfo;
     private NvApiDrsEnumSettingsDelegate? _enumSettings;
+    private NvApiDrsGetSettingNameFromIdDelegate? _getSettingNameFromId;
 
     private bool HasExtendedReadInterfaces =>
         _findApplicationByName is not null &&
@@ -260,6 +268,80 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         }
     }
 
+    public bool IsSettingIdSupported(uint settingId)
+    {
+        lock (_sync)
+        {
+            if (_settingSupportCache.TryGetValue(settingId, out bool cached))
+            {
+                return cached;
+            }
+
+            if (_disposed || !EnsureLoadedAndInitialized(out _, out _))
+            {
+                return false;
+            }
+
+            if (_getSettingNameFromId is not null)
+            {
+                nint nameBuf = nint.Zero;
+                try
+                {
+                    nameBuf = AllocZeroedBuffer(NvApiUnicodeStringMaxBytes);
+                    if (_getSettingNameFromId(settingId, nameBuf) == NvApiOk)
+                    {
+                        _settingSupportCache[settingId] = true;
+                        return true;
+                    }
+                }
+                finally
+                {
+                    FreeBufferSafe(nameBuf);
+                }
+            }
+
+            // Read-only probe against Base Profile: restricted/filtered IDs (e.g., 0x0005F543 / 0x10835000 on R582)
+            // return -160 immediately without populating settingLocation (stays 0 instead of default location 3).
+            nint session = nint.Zero;
+            nint settingBuf = nint.Zero;
+            try
+            {
+                if (!OpenAndLoadSession(out session, out _, out _))
+                {
+                    return false;
+                }
+
+                if (_getBaseProfile!(session, out nint baseProfile) != NvApiOk || baseProfile == nint.Zero)
+                {
+                    return false;
+                }
+
+                settingBuf = AllocZeroedBuffer(NvDrsSettingV1Size);
+                Marshal.WriteInt32(settingBuf, OffsetVersion, unchecked((int)NvDrsSettingVer1));
+                int status = _getSetting!(session, baseProfile, settingId, settingBuf);
+                if (status == NvApiOk)
+                {
+                    _settingSupportCache[settingId] = true;
+                    return true;
+                }
+
+                uint location = unchecked((uint)Marshal.ReadInt32(settingBuf, OffsetSettingLocation));
+                bool supported = status == NvApiSettingNotFound && location != 0;
+                _settingSupportCache[settingId] = supported;
+                return supported;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                FreeBufferSafe(settingBuf);
+                DestroySessionSafe(session);
+            }
+        }
+    }
+
     public IReadOnlyDictionary<uint, NvApiDrsSettingReadResult> ReadBaseProfileDwordSettings(
         IReadOnlyCollection<uint> settingIds)
     {
@@ -302,12 +384,11 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                     return CreateUniformFailure(settingIds, status, $"NvAPI_DRS_GetBaseProfile failed ({status}).");
                 }
 
-                buffer = Marshal.AllocHGlobal(NvDrsSettingV1Size);
-                byte[] zeroBytes = new byte[NvDrsSettingV1Size];
+                buffer = AllocZeroedBuffer(NvDrsSettingV1Size);
 
                 foreach (uint settingId in settingIds)
                 {
-                    Marshal.Copy(zeroBytes, 0, buffer, NvDrsSettingV1Size);
+                    ClearBuffer(buffer, NvDrsSettingV1Size);
                     Marshal.WriteInt32(buffer, OffsetVersion, unchecked((int)NvDrsSettingVer1));
 
                     int readStatus = _getSetting!(session, baseProfile, settingId, buffer);
@@ -377,9 +458,22 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
 
     public NvApiDrsOperationResult WriteBaseProfileDwordSettings(
         IReadOnlyDictionary<uint, uint> settingsToSet,
+        IReadOnlyCollection<uint> settingsToRestoreDefault) =>
+        WriteBaseProfileSettings(
+            settingsToSet,
+            new Dictionary<uint, byte[]>(),
+            new Dictionary<uint, string>(),
+            settingsToRestoreDefault);
+
+    public NvApiDrsOperationResult WriteBaseProfileSettings(
+        IReadOnlyDictionary<uint, uint> dwordSettingsToSet,
+        IReadOnlyDictionary<uint, byte[]> binarySettingsToSet,
+        IReadOnlyDictionary<uint, string> stringSettingsToSet,
         IReadOnlyCollection<uint> settingsToRestoreDefault)
     {
-        ArgumentNullException.ThrowIfNull(settingsToSet);
+        ArgumentNullException.ThrowIfNull(dwordSettingsToSet);
+        ArgumentNullException.ThrowIfNull(binarySettingsToSet);
+        ArgumentNullException.ThrowIfNull(stringSettingsToSet);
         ArgumentNullException.ThrowIfNull(settingsToRestoreDefault);
 
         lock (_sync)
@@ -428,20 +522,51 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                     }
                 }
 
-                if (settingsToSet.Count > 0)
+                if (dwordSettingsToSet.Count > 0 || binarySettingsToSet.Count > 0 || stringSettingsToSet.Count > 0)
                 {
-                    buffer = Marshal.AllocHGlobal(NvDrsSettingV1Size);
-                    byte[] zeroBytes = new byte[NvDrsSettingV1Size];
+                    buffer = AllocZeroedBuffer(NvDrsSettingV1Size);
 
-                    foreach ((uint settingId, uint value) in settingsToSet)
+                    foreach ((uint settingId, uint value) in dwordSettingsToSet)
                     {
-                        int setStatus = WriteDwordSetting(session, baseProfile, buffer, zeroBytes, settingId, value, setPredefined: true);
+                        int setStatus = WriteDwordSetting(session, baseProfile, buffer, settingId, value);
                         if (setStatus != NvApiOk)
                         {
                             return new NvApiDrsOperationResult(
                                 false,
                                 setStatus,
                                 $"NvAPI_DRS_SetSetting(0x{settingId:X8} = 0x{value:X8}) failed ({setStatus}).");
+                        }
+                    }
+
+                    foreach ((uint settingId, byte[] bytes) in binarySettingsToSet)
+                    {
+                        if (bytes is null || bytes.Length > MaxBinarySettingBytes)
+                        {
+                            return new NvApiDrsOperationResult(
+                                false,
+                                -1,
+                                $"Binary setting 0x{settingId:X8} exceeds maximum length ({MaxBinarySettingBytes} bytes).");
+                        }
+
+                        int setStatus = WriteBinarySetting(session, baseProfile, buffer, settingId, bytes);
+                        if (setStatus != NvApiOk)
+                        {
+                            return new NvApiDrsOperationResult(
+                                false,
+                                setStatus,
+                                $"NvAPI_DRS_SetSetting(binary 0x{settingId:X8}) failed ({setStatus}).");
+                        }
+                    }
+
+                    foreach ((uint settingId, string strVal) in stringSettingsToSet)
+                    {
+                        int setStatus = WriteStringSetting(session, baseProfile, buffer, settingId, strVal ?? string.Empty);
+                        if (setStatus != NvApiOk)
+                        {
+                            return new NvApiDrsOperationResult(
+                                false,
+                                setStatus,
+                                $"NvAPI_DRS_SetSetting(string 0x{settingId:X8}) failed ({setStatus}).");
                         }
                     }
                 }
@@ -606,8 +731,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                     return summaries;
                 }
 
-                profileBuf = Marshal.AllocHGlobal(NvDrsProfileV1Size);
-                byte[] profileZero = new byte[NvDrsProfileV1Size];
+                profileBuf = AllocZeroedBuffer(NvDrsProfileV1Size);
                 var trackedSet = trackedSettingIds.Count > 0 ? new HashSet<uint>(trackedSettingIds) : null;
 
                 foreach (string rawExe in executableNames)
@@ -631,7 +755,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                         continue;
                     }
 
-                    if (!TryGetProfileInfo(session, hProfile, profileBuf, profileZero, out string profileName, out bool isPredefined, out _, out uint numSettings))
+                    if (!TryGetProfileInfo(session, hProfile, profileBuf, out string profileName, out bool isPredefined, out _, out uint numSettings))
                     {
                         summaries[normalizedExe] = new NvApiDrsAppProfileSummary(
                             normalizedExe,
@@ -708,8 +832,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                     return names;
                 }
 
-                profileBuf = Marshal.AllocHGlobal(NvDrsProfileV1Size);
-                byte[] profileZero = new byte[NvDrsProfileV1Size];
+                profileBuf = AllocZeroedBuffer(NvDrsProfileV1Size);
 
                 for (uint i = 0; i < (uint)maxCount; i++)
                 {
@@ -724,7 +847,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                         break;
                     }
 
-                    if (TryGetProfileInfo(session, hProfile, profileBuf, profileZero, out string profileName, out _, out _, out _) &&
+                    if (TryGetProfileInfo(session, hProfile, profileBuf, out string profileName, out _, out _, out _) &&
                         !string.IsNullOrWhiteSpace(profileName))
                     {
                         names.Add(profileName);
@@ -851,14 +974,14 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                     }
                 }
 
-                if (request.DwordSettingsToSet.Count > 0 || request.BinarySettingsToSet.Count > 0)
+                bool hasStringWrites = request.StringSettingsToSet is { Count: > 0 };
+                if (request.DwordSettingsToSet.Count > 0 || request.BinarySettingsToSet.Count > 0 || hasStringWrites)
                 {
-                    settingBuf = Marshal.AllocHGlobal(NvDrsSettingV1Size);
-                    byte[] zeroBytes = new byte[NvDrsSettingV1Size];
+                    settingBuf = AllocZeroedBuffer(NvDrsSettingV1Size);
 
                     foreach ((uint settingId, uint value) in request.DwordSettingsToSet)
                     {
-                        int setStatus = WriteDwordSetting(session, hProfile, settingBuf, zeroBytes, settingId, value, setPredefined: false);
+                        int setStatus = WriteDwordSetting(session, hProfile, settingBuf, settingId, value);
                         if (setStatus != NvApiOk)
                         {
                             return new NvApiDrsOperationResult(
@@ -878,13 +1001,28 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                                 $"Binary setting 0x{settingId:X8} exceeds maximum length ({MaxBinarySettingBytes} bytes).");
                         }
 
-                        int setStatus = WriteBinarySetting(session, hProfile, settingBuf, zeroBytes, settingId, bytes);
+                        int setStatus = WriteBinarySetting(session, hProfile, settingBuf, settingId, bytes);
                         if (setStatus != NvApiOk)
                         {
                             return new NvApiDrsOperationResult(
                                 false,
                                 setStatus,
                                 $"NvAPI_DRS_SetSetting(binary 0x{settingId:X8}) failed ({setStatus}).");
+                        }
+                    }
+
+                    if (request.StringSettingsToSet is not null)
+                    {
+                        foreach ((uint settingId, string strVal) in request.StringSettingsToSet)
+                        {
+                            int setStatus = WriteStringSetting(session, hProfile, settingBuf, settingId, strVal ?? string.Empty);
+                            if (setStatus != NvApiOk)
+                            {
+                                return new NvApiDrsOperationResult(
+                                    false,
+                                    setStatus,
+                                    $"NvAPI_DRS_SetSetting(string 0x{settingId:X8}) failed ({setStatus}).");
+                            }
                         }
                     }
                 }
@@ -959,9 +1097,8 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                     return new NvApiDrsOperationResult(true, NvApiOk, "No custom DRS profile found; already inheriting global profile.");
                 }
 
-                profileBuf = Marshal.AllocHGlobal(NvDrsProfileV1Size);
-                byte[] profileZero = new byte[NvDrsProfileV1Size];
-                TryGetProfileInfo(session, hProfile, profileBuf, profileZero, out _, out bool isPredefined, out _, out uint numSettings);
+                profileBuf = AllocZeroedBuffer(NvDrsProfileV1Size);
+                TryGetProfileInfo(session, hProfile, profileBuf, out _, out bool isPredefined, out _, out uint numSettings);
 
                 if (isPredefined)
                 {
@@ -1046,6 +1183,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
 
             if (_libraryHandle != nint.Zero)
             {
+                ResetDelegates();
                 NativeLibrary.Free(_libraryHandle);
                 _libraryHandle = nint.Zero;
             }
@@ -1083,8 +1221,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         try
         {
             nameBuf = AllocUnicodeString(normalizedExe);
-            appBuf = Marshal.AllocHGlobal(NvDrsApplicationV3Size);
-            Marshal.Copy(new byte[NvDrsApplicationV3Size], 0, appBuf, NvDrsApplicationV3Size);
+            appBuf = AllocZeroedBuffer(NvDrsApplicationV3Size);
             Marshal.WriteInt32(appBuf, OffsetVersion, unchecked((int)NvDrsApplicationVer3));
 
             return _findApplicationByName!(session, nameBuf, out hProfile, appBuf);
@@ -1117,8 +1254,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         nint profileBuf = nint.Zero;
         try
         {
-            profileBuf = Marshal.AllocHGlobal(NvDrsProfileV1Size);
-            Marshal.Copy(new byte[NvDrsProfileV1Size], 0, profileBuf, NvDrsProfileV1Size);
+            profileBuf = AllocZeroedBuffer(NvDrsProfileV1Size);
             Marshal.WriteInt32(profileBuf, OffsetVersion, unchecked((int)NvDrsProfileVer1));
             WriteUtf16Z(profileBuf, OffsetProfileName, profileName);
             Marshal.WriteInt32(profileBuf, OffsetProfileGpuSupport, 0);
@@ -1148,8 +1284,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         nint appBuf = nint.Zero;
         try
         {
-            appBuf = Marshal.AllocHGlobal(NvDrsApplicationV3Size);
-            Marshal.Copy(new byte[NvDrsApplicationV3Size], 0, appBuf, NvDrsApplicationV3Size);
+            appBuf = AllocZeroedBuffer(NvDrsApplicationV3Size);
             Marshal.WriteInt32(appBuf, OffsetVersion, unchecked((int)NvDrsApplicationVer3));
             Marshal.WriteInt32(appBuf, OffsetAppIsPredefined, 0);
             WriteUtf16Z(appBuf, OffsetAppName, normalizedExe);
@@ -1182,9 +1317,8 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         nint settingBuf = nint.Zero;
         try
         {
-            profileBuf = Marshal.AllocHGlobal(NvDrsProfileV1Size);
-            byte[] profileZero = new byte[NvDrsProfileV1Size];
-            if (!TryGetProfileInfo(session, hProfile, profileBuf, profileZero, out string profileName, out bool isPredefined, out uint numApps, out uint numSettings))
+            profileBuf = AllocZeroedBuffer(NvDrsProfileV1Size);
+            if (!TryGetProfileInfo(session, hProfile, profileBuf, out string profileName, out bool isPredefined, out uint numApps, out uint numSettings))
             {
                 return EmptyProfileSnapshot(-1, "NvAPI_DRS_GetProfileInfo failed.");
             }
@@ -1204,8 +1338,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
 
             if (settingIdsToQuery.Count > 0)
             {
-                settingBuf = Marshal.AllocHGlobal(NvDrsSettingV1Size);
-                byte[] settingZero = new byte[NvDrsSettingV1Size];
+                settingBuf = AllocZeroedBuffer(NvDrsSettingV1Size);
 
                 foreach (uint settingId in settingIdsToQuery)
                 {
@@ -1214,7 +1347,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                         continue;
                     }
 
-                    Marshal.Copy(settingZero, 0, settingBuf, NvDrsSettingV1Size);
+                    ClearBuffer(settingBuf, NvDrsSettingV1Size);
                     Marshal.WriteInt32(settingBuf, OffsetVersion, unchecked((int)NvDrsSettingVer1));
 
                     int readStatus = _getSetting!(session, hProfile, settingId, settingBuf);
@@ -1256,13 +1389,12 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         nint session,
         nint hProfile,
         nint profileBuf,
-        byte[] zeroBytes,
         out string profileName,
         out bool isPredefined,
         out uint numApps,
         out uint numSettings)
     {
-        Marshal.Copy(zeroBytes, 0, profileBuf, NvDrsProfileV1Size);
+        ClearBuffer(profileBuf, NvDrsProfileV1Size);
         Marshal.WriteInt32(profileBuf, OffsetVersion, unchecked((int)NvDrsProfileVer1));
 
         int status = _getProfileInfo!(session, hProfile, profileBuf);
@@ -1295,8 +1427,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         nint appsBuf = nint.Zero;
         try
         {
-            appsBuf = Marshal.AllocHGlobal(totalBytes);
-            Marshal.Copy(new byte[totalBytes], 0, appsBuf, totalBytes);
+            appsBuf = AllocZeroedBuffer(totalBytes);
             for (int i = 0; i < (int)batchCount; i++)
             {
                 Marshal.WriteInt32(appsBuf, i * NvDrsApplicationV3Size + OffsetVersion, unchecked((int)NvDrsApplicationVer3));
@@ -1340,8 +1471,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         nint setsBuf = nint.Zero;
         try
         {
-            setsBuf = Marshal.AllocHGlobal(totalBytes);
-            Marshal.Copy(new byte[totalBytes], 0, setsBuf, totalBytes);
+            setsBuf = AllocZeroedBuffer(totalBytes);
             for (int i = 0; i < (int)batchCount; i++)
             {
                 Marshal.WriteInt32(setsBuf, i * NvDrsSettingV1Size + OffsetVersion, unchecked((int)NvDrsSettingVer1));
@@ -1381,7 +1511,10 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         bool forceCurrentLocation)
     {
         uint settingType = unchecked((uint)Marshal.ReadInt32(buffer, baseOffset + OffsetSettingType));
-        if (settingType != NvDrsDwordType && settingType != NvDrsBinaryType)
+        if (settingType != NvDrsDwordType &&
+            settingType != NvDrsBinaryType &&
+            settingType != NvDrsAnsiStringType &&
+            settingType != NvDrsUnicodeStringType)
         {
             return null;
         }
@@ -1423,6 +1556,30 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
                 dwordVal,
                 BinaryValue: null,
                 settingName);
+        }
+
+        if (settingType == NvDrsUnicodeStringType || settingType == NvDrsAnsiStringType)
+        {
+            string strVal = settingType == NvDrsUnicodeStringType
+                ? ReadUtf16Z(buffer, baseOffset + OffsetCurrentDword, NvApiUnicodeStringMaxChars)
+                : ReadAnsiZ(buffer, baseOffset + OffsetCurrentDword, NvApiUnicodeStringMaxBytes);
+
+            if (isPredefined && isPredefinedValid && string.IsNullOrEmpty(strVal))
+            {
+                strVal = settingType == NvDrsUnicodeStringType
+                    ? ReadUtf16Z(buffer, baseOffset + OffsetPredefinedDword, NvApiUnicodeStringMaxChars)
+                    : ReadAnsiZ(buffer, baseOffset + OffsetPredefinedDword, NvApiUnicodeStringMaxBytes);
+            }
+
+            return new NvApiDrsProfileSettingValue(
+                settingId,
+                NvApiDrsValueType.UnicodeString,
+                location,
+                isPredefined,
+                DwordValue: 0,
+                BinaryValue: null,
+                settingName,
+                StringValue: strVal);
         }
 
         int curLen = Marshal.ReadInt32(buffer, baseOffset + OffsetCurrentBinaryLength);
@@ -1467,21 +1624,16 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         nint session,
         nint hProfile,
         nint buffer,
-        byte[] zeroBytes,
         uint settingId,
-        uint value,
-        bool setPredefined)
+        uint value)
     {
-        Marshal.Copy(zeroBytes, 0, buffer, NvDrsSettingV1Size);
+        ClearBuffer(buffer, NvDrsSettingV1Size);
         Marshal.WriteInt32(buffer, OffsetVersion, unchecked((int)NvDrsSettingVer1));
         Marshal.WriteInt32(buffer, OffsetSettingId, unchecked((int)settingId));
         Marshal.WriteInt32(buffer, OffsetSettingType, unchecked((int)NvDrsDwordType));
+        Marshal.WriteInt32(buffer, OffsetSettingLocation, 0);
         Marshal.WriteInt32(buffer, OffsetIsCurrentPredefined, 0);
-        if (setPredefined)
-        {
-            Marshal.WriteInt32(buffer, OffsetPredefinedDword, unchecked((int)value));
-        }
-
+        Marshal.WriteInt32(buffer, OffsetIsPredefinedValid, 0);
         Marshal.WriteInt32(buffer, OffsetCurrentDword, unchecked((int)value));
         return _setSetting!(session, hProfile, buffer);
     }
@@ -1490,21 +1642,40 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         nint session,
         nint hProfile,
         nint buffer,
-        byte[] zeroBytes,
         uint settingId,
         byte[] value)
     {
-        Marshal.Copy(zeroBytes, 0, buffer, NvDrsSettingV1Size);
+        ClearBuffer(buffer, NvDrsSettingV1Size);
         Marshal.WriteInt32(buffer, OffsetVersion, unchecked((int)NvDrsSettingVer1));
         Marshal.WriteInt32(buffer, OffsetSettingId, unchecked((int)settingId));
         Marshal.WriteInt32(buffer, OffsetSettingType, unchecked((int)NvDrsBinaryType));
+        Marshal.WriteInt32(buffer, OffsetSettingLocation, 0);
         Marshal.WriteInt32(buffer, OffsetIsCurrentPredefined, 0);
+        Marshal.WriteInt32(buffer, OffsetIsPredefinedValid, 0);
         Marshal.WriteInt32(buffer, OffsetCurrentBinaryLength, value.Length);
         if (value.Length > 0)
         {
             Marshal.Copy(value, 0, nint.Add(buffer, OffsetCurrentBinaryData), value.Length);
         }
 
+        return _setSetting!(session, hProfile, buffer);
+    }
+
+    private int WriteStringSetting(
+        nint session,
+        nint hProfile,
+        nint buffer,
+        uint settingId,
+        string value)
+    {
+        ClearBuffer(buffer, NvDrsSettingV1Size);
+        Marshal.WriteInt32(buffer, OffsetVersion, unchecked((int)NvDrsSettingVer1));
+        Marshal.WriteInt32(buffer, OffsetSettingId, unchecked((int)settingId));
+        Marshal.WriteInt32(buffer, OffsetSettingType, unchecked((int)NvDrsUnicodeStringType));
+        Marshal.WriteInt32(buffer, OffsetSettingLocation, 0);
+        Marshal.WriteInt32(buffer, OffsetIsCurrentPredefined, 0);
+        Marshal.WriteInt32(buffer, OffsetIsPredefinedValid, 0);
+        WriteUtf16Z(buffer, OffsetCurrentDword, value);
         return _setSetting!(session, hProfile, buffer);
     }
 
@@ -1569,6 +1740,7 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         _enumApplications = Resolve<NvApiDrsEnumApplicationsDelegate>(query, NvApiIdDrsEnumApplications);
         _getProfileInfo = Resolve<NvApiDrsGetProfileInfoDelegate>(query, NvApiIdDrsGetProfileInfo);
         _enumSettings = Resolve<NvApiDrsEnumSettingsDelegate>(query, NvApiIdDrsEnumSettings);
+        _getSettingNameFromId = Resolve<NvApiDrsGetSettingNameFromIdDelegate>(query, NvApiIdDrsGetSettingNameFromId);
 
         if (_initialize is null ||
             _createSession is null ||
@@ -1613,11 +1785,38 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
 
     private void ReleaseLibraryHandle()
     {
+        ResetDelegates();
         if (_libraryHandle != nint.Zero)
         {
             NativeLibrary.Free(_libraryHandle);
             _libraryHandle = nint.Zero;
         }
+    }
+
+    private void ResetDelegates()
+    {
+        // Clear managed delegate wrappers before freeing nvapi64.dll so no stale code pointer remains reachable.
+        _initialize = null;
+        _unload = null;
+        _createSession = null;
+        _destroySession = null;
+        _loadSettings = null;
+        _saveSettings = null;
+        _getBaseProfile = null;
+        _getSetting = null;
+        _setSetting = null;
+        _restoreDefaultSetting = null;
+        _findApplicationByName = null;
+        _findProfileByName = null;
+        _createProfile = null;
+        _createApplication = null;
+        _deleteProfileSetting = null;
+        _restoreProfileDefault = null;
+        _enumProfiles = null;
+        _enumApplications = null;
+        _getProfileInfo = null;
+        _enumSettings = null;
+        _getSettingNameFromId = null;
     }
 
     private void DestroySessionSafe(nint session)
@@ -1635,33 +1834,69 @@ public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
         }
     }
 
-    private static void FreeBufferSafe(nint buffer)
+    private static unsafe nint AllocZeroedBuffer(int byteCount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(byteCount);
+        return (nint)NativeMemory.AllocZeroed((nuint)byteCount);
+    }
+
+    private static unsafe void ClearBuffer(nint buffer, int byteCount)
+    {
+        if (buffer != nint.Zero && byteCount > 0)
+        {
+            NativeMemory.Clear((void*)buffer, (nuint)byteCount);
+        }
+    }
+
+    private static unsafe void FreeBufferSafe(nint buffer)
     {
         if (buffer != nint.Zero)
         {
-            Marshal.FreeHGlobal(buffer);
+            NativeMemory.Free((void*)buffer);
         }
     }
 
     private static nint AllocUnicodeString(string value)
     {
-        nint ptr = Marshal.AllocHGlobal(NvApiUnicodeStringMaxBytes);
-        byte[] zeros = new byte[NvApiUnicodeStringMaxBytes];
-        Marshal.Copy(zeros, 0, ptr, NvApiUnicodeStringMaxBytes);
+        nint ptr = AllocZeroedBuffer(NvApiUnicodeStringMaxBytes);
         WriteUtf16Z(ptr, 0, value);
         return ptr;
+    }
+
+    private static string ReadAnsiZ(nint buffer, int offset, int maxBytes)
+    {
+        var sb = new StringBuilder();
+        for (int i = 0; i < maxBytes; i++)
+        {
+            byte b = Marshal.ReadByte(buffer, offset + i);
+            if (b == 0)
+            {
+                break;
+            }
+
+            sb.Append((char)b);
+        }
+
+        return sb.ToString();
     }
 
     private static void WriteUtf16Z(nint buffer, int offset, string value)
     {
         if (string.IsNullOrEmpty(value))
         {
+            Marshal.WriteInt16(buffer, offset, 0);
             return;
         }
 
         byte[] bytes = Encoding.Unicode.GetBytes(value);
         int copyLen = Math.Min(bytes.Length, NvApiUnicodeStringMaxBytes - 2);
-        Marshal.Copy(bytes, 0, nint.Add(buffer, offset), copyLen);
+        copyLen &= ~1;
+        if (copyLen > 0)
+        {
+            Marshal.Copy(bytes, 0, nint.Add(buffer, offset), copyLen);
+        }
+
+        Marshal.WriteInt16(buffer, offset + copyLen, 0);
     }
 
     private static string ReadUtf16Z(nint buffer, int offset, int maxChars)

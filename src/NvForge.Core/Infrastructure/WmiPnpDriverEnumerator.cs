@@ -113,8 +113,10 @@ public sealed partial class WmiPnpDriverEnumerator : IPnpDriverEnumerator
         {
             using var searcher = new ManagementObjectSearcher(
                 "SELECT InfName, Manufacturer, DeviceName, DeviceClass, DriverVersion, DriverProviderName, HardWareID FROM Win32_PnPSignedDriver");
+            searcher.Options.Timeout = TimeSpan.FromSeconds(10);
 
-            foreach (ManagementBaseObject obj in searcher.Get())
+            using ManagementObjectCollection collection = searcher.Get();
+            foreach (ManagementBaseObject obj in collection)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using (obj)

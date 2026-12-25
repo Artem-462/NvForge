@@ -79,6 +79,12 @@ public partial class ExperimentalLabView : UserControl
         e.Handled = true;
     }
 
+    private void OnCurvePointLostMouseCapture(object sender, MouseEventArgs e)
+    {
+        _draggingPoint = null;
+        _activeCurveCanvas = null;
+    }
+
     private static Canvas? FindParentCanvas(DependencyObject child)
     {
         DependencyObject? current = child;

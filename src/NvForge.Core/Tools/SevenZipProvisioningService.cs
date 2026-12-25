@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using NvForge.Core.Abstractions;
 using NvForge.Core.Infrastructure;
@@ -222,6 +223,8 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
 
             long? totalBytes = response.Content.Headers.ContentLength;
             long bytesWritten = 0;
+            var progressClock = Stopwatch.StartNew();
+            TimeSpan lastReport = TimeSpan.FromMilliseconds(-100);
             using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
             await using (Stream contentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
@@ -250,10 +253,15 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
                     await fileStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                     bytesWritten += read;
 
-                    double pct = totalBytes is > 0
-                        ? Math.Clamp(bytesWritten * 100.0 / totalBytes.Value, 0.0, 100.0)
-                        : 0.0;
-                    progress?.Report(new ToolDownloadProgress(bytesWritten, totalBytes, pct, "downloading"));
+                    TimeSpan elapsed = progressClock.Elapsed;
+                    if (progress is not null && (elapsed - lastReport).TotalMilliseconds >= 100)
+                    {
+                        double pct = totalBytes is > 0
+                            ? Math.Clamp(bytesWritten * 100.0 / totalBytes.Value, 0.0, 100.0)
+                            : 0.0;
+                        progress.Report(new ToolDownloadProgress(bytesWritten, totalBytes, pct, "downloading"));
+                        lastReport = elapsed;
+                    }
                 }
 
                 await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);

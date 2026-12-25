@@ -33,10 +33,20 @@ public static partial class NvidiaDriverVersionFormatter
             return "Unknown";
         }
 
-        if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
-            !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
+        if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int firstPart) ||
+            !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int secondPart) ||
             !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out int thirdPart) ||
             !int.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out int fourthPart))
+        {
+            return "Unknown";
+        }
+
+        // Reject Windows inbox / Microsoft Basic Display Adapter versions (e.g., 10.0.19041.3636, 10.0.22621.1).
+        // NVIDIA WDDM 4-part versions encode the branch leading digit in a 2-digit third segment (11..19).
+        if ((firstPart == 10 && secondPart == 0) ||
+            thirdPart < 11 ||
+            thirdPart > 19 ||
+            fourthPart > 9999)
         {
             return "Unknown";
         }
@@ -46,6 +56,27 @@ public static partial class NvidiaDriverVersionFormatter
         string combinedFiveDigits = $"{leadingBranchDigit}{fourDigitTail}";
 
         return $"{combinedFiveDigits[..3]}.{combinedFiveDigits[3..]}";
+    }
+
+    public static bool IsMicrosoftBasicDisplayVersion(string? rawVersion)
+    {
+        if (string.IsNullOrWhiteSpace(rawVersion))
+        {
+            return false;
+        }
+
+        string[] parts = rawVersion.Trim().Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length != 4)
+        {
+            return false;
+        }
+
+        return int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int firstPart) &&
+               int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int secondPart) &&
+               int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out int thirdPart) &&
+               firstPart == 10 &&
+               secondPart == 0 &&
+               thirdPart >= 10000;
     }
 
     /// <summary>

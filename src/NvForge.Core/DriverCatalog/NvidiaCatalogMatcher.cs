@@ -70,7 +70,21 @@ public static partial class NvidiaCatalogMatcher
             return null;
         }
 
-        // 1. GeForce RTX / GTX / GT / MX families
+        // Check Workstation / Quadro / RTX Ada Generation before consumer GeForce RTX patterns.
+        if (gpuName.Contains("Quadro", StringComparison.OrdinalIgnoreCase))
+        {
+            return FindBestSeriesCandidate(scopedSeries, ["Quadro RTX", "Quadro"]);
+        }
+
+        if (WorkstationAdaOrAmpereRegex().IsMatch(gpuName))
+        {
+            List<NvidiaCatalogEntry> nonQuadro = scopedSeries
+                .Where(s => !s.Name.Contains("Quadro", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            return FindBestSeriesCandidate(nonQuadro.Count > 0 ? nonQuadro : scopedSeries, ["NVIDIA RTX", "RTX Series"]);
+        }
+
+        // Consumer GeForce RTX / GTX / GT / MX families
         Match rtxMatch = RtxGenerationRegex().Match(gpuName);
         if (rtxMatch.Success)
         {
@@ -130,16 +144,6 @@ public static partial class NvidiaCatalogMatcher
         if (gpuName.Contains("TITAN", StringComparison.OrdinalIgnoreCase))
         {
             return FindBestSeriesCandidate(scopedSeries, ["TITAN"]);
-        }
-
-        if (gpuName.Contains("Quadro", StringComparison.OrdinalIgnoreCase))
-        {
-            return FindBestSeriesCandidate(scopedSeries, ["Quadro RTX", "Quadro"]);
-        }
-
-        if (WorkstationAdaOrAmpereRegex().IsMatch(gpuName))
-        {
-            return FindBestSeriesCandidate(scopedSeries, ["RTX Series", "NVIDIA RTX"]);
         }
 
         return null;
@@ -253,10 +257,19 @@ public static partial class NvidiaCatalogMatcher
             }
         }
 
+        // Never fall back ARM64 Windows systems to x64/x86 Windows 10 installers.
+        if (isArm64)
+        {
+            return osList.FirstOrDefault(os =>
+                os.Name.Contains("Windows", StringComparison.OrdinalIgnoreCase) &&
+                os.Name.Contains("ARM", StringComparison.OrdinalIgnoreCase));
+        }
+
         string targetBitLabel = is32Bit ? "32-bit" : "64-bit";
         NvidiaCatalogEntry? win10 = osList.FirstOrDefault(os =>
             os.Name.Contains("Windows 10", StringComparison.OrdinalIgnoreCase) &&
-            os.Name.Contains(targetBitLabel, StringComparison.OrdinalIgnoreCase));
+            os.Name.Contains(targetBitLabel, StringComparison.OrdinalIgnoreCase) &&
+            !os.Name.Contains("ARM", StringComparison.OrdinalIgnoreCase));
 
         if (win10 is not null)
         {
@@ -265,7 +278,8 @@ public static partial class NvidiaCatalogMatcher
 
         return osList.FirstOrDefault(os =>
             os.Name.Contains("Windows 10", StringComparison.OrdinalIgnoreCase) &&
-            !os.Name.Contains("32-bit", StringComparison.OrdinalIgnoreCase));
+            !os.Name.Contains("32-bit", StringComparison.OrdinalIgnoreCase) &&
+            !os.Name.Contains("ARM", StringComparison.OrdinalIgnoreCase));
     }
 
     public static NvidiaCatalogMatchResult MatchSystem(

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -257,6 +258,8 @@ public sealed partial class PresentMonProvisioningService : IPresentMonProvision
 
             long? totalBytes = downloadResponse.Content.Headers.ContentLength;
             long bytesWritten = 0;
+            var progressClock = Stopwatch.StartNew();
+            TimeSpan lastReport = TimeSpan.FromMilliseconds(-100);
             using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
             await using (Stream contentStream = await downloadResponse.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
@@ -285,10 +288,15 @@ public sealed partial class PresentMonProvisioningService : IPresentMonProvision
                     await fileStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                     bytesWritten += read;
 
-                    double pct = totalBytes is > 0
-                        ? Math.Clamp(bytesWritten * 100.0 / totalBytes.Value, 0.0, 100.0)
-                        : 0.0;
-                    progress?.Report(new ToolDownloadProgress(bytesWritten, totalBytes, pct, "downloading"));
+                    TimeSpan elapsed = progressClock.Elapsed;
+                    if (progress is not null && (elapsed - lastReport).TotalMilliseconds >= 100)
+                    {
+                        double pct = totalBytes is > 0
+                            ? Math.Clamp(bytesWritten * 100.0 / totalBytes.Value, 0.0, 100.0)
+                            : 0.0;
+                        progress.Report(new ToolDownloadProgress(bytesWritten, totalBytes, pct, "downloading"));
+                        lastReport = elapsed;
+                    }
                 }
 
                 await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);

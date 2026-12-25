@@ -41,7 +41,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
         IReadOnlyList<DxgiAdapterRecord> dxgiAdapters = ProbeDxgiAdapters();
 
         cancellationToken.ThrowIfCancellationRequested();
-        List<WmiVideoControllerRecord> wmiControllers = QueryWmiVideoControllers();
+        List<WmiVideoControllerRecord> wmiControllers = QueryWmiVideoControllers(cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
         Dictionary<string, ulong> registryVramMap = ReadRegistryVramMap();
@@ -53,7 +53,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
         WindowsSystemInfo windowsInfo = ReadWindowsSystemInfo();
 
         cancellationToken.ThrowIfCancellationRequested();
-        FeatureReadinessInfo features = CheckFeatureReadiness(primaryGpu, windowsInfo);
+        FeatureReadinessInfo features = CheckFeatureReadiness(primaryGpu, windowsInfo, cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
         DriverBranchRecommendation recommendation = DriverBranchAdvisor.Advise(primaryGpu, windowsInfo);
@@ -83,7 +83,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
         return adapters;
     }
 
-    private List<WmiVideoControllerRecord> QueryWmiVideoControllers()
+    private List<WmiVideoControllerRecord> QueryWmiVideoControllers(CancellationToken cancellationToken)
     {
         var results = new List<WmiVideoControllerRecord>();
         _logger.LogInfo("GPU", "Querying WMI Win32_VideoController (read-only)...");
@@ -92,9 +92,12 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
         {
             using var searcher = new ManagementObjectSearcher(
                 "SELECT Name, AdapterRAM, DriverVersion, DriverDate, PNPDeviceID, Status FROM Win32_VideoController");
+            searcher.Options.Timeout = TimeSpan.FromSeconds(10);
 
-            foreach (ManagementBaseObject obj in searcher.Get())
+            using ManagementObjectCollection collection = searcher.Get();
+            foreach (ManagementBaseObject obj in collection)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 using (obj)
                 {
                     string name = obj["Name"]?.ToString()?.Trim() ?? "Unknown Adapter";
@@ -122,6 +125,10 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
                         deviceId));
                 }
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -404,11 +411,14 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
         };
     }
 
-    private FeatureReadinessInfo CheckFeatureReadiness(GpuInfo primaryGpu, WindowsSystemInfo windowsInfo)
+    private FeatureReadinessInfo CheckFeatureReadiness(
+        GpuInfo primaryGpu,
+        WindowsSystemInfo windowsInfo,
+        CancellationToken cancellationToken)
     {
         (HagsStatus hagsStatus, int? hagsRaw) = CheckHagsStatus(windowsInfo);
         (ResizableBarStatus rebarStatus, ulong? maxBarBytes, string rebarDetails, string rebarDetailsKey, string rebarDetailsArg) =
-            CheckResizableBarStatus(primaryGpu);
+            CheckResizableBarStatus(primaryGpu, cancellationToken);
 
         return new FeatureReadinessInfo
         {
@@ -444,7 +454,13 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
             object? rawObj = key.GetValue("HwSchMode");
             if (rawObj is null)
             {
-                _logger.LogInfo("HAGS", "HwSchMode value not present; HAGS is Disabled (default).");
+                if (windowsInfo.IsWindows11 || windowsInfo.BuildNumber >= 22000)
+                {
+                    _logger.LogInfo("HAGS", "HwSchMode value not present; HAGS defaults to Enabled on Windows 11.");
+                    return (HagsStatus.Enabled, null);
+                }
+
+                _logger.LogInfo("HAGS", "HwSchMode value not present; HAGS is Disabled (Windows 10 default).");
                 return (HagsStatus.Disabled, null);
             }
 
@@ -460,7 +476,9 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
         }
     }
 
-    private (ResizableBarStatus Status, ulong? MaxRangeBytes, string Details, string DetailsKey, string DetailsArg) CheckResizableBarStatus(GpuInfo primaryGpu)
+    private (ResizableBarStatus Status, ulong? MaxRangeBytes, string Details, string DetailsKey, string DetailsArg) CheckResizableBarStatus(
+        GpuInfo primaryGpu,
+        CancellationToken cancellationToken)
     {
         if (!primaryGpu.IsDetected || !primaryGpu.IsNvidia)
         {
@@ -496,10 +514,13 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
 
             string query = $"ASSOCIATORS OF {{Win32_PnPEntity.DeviceID='{escapedPnpId}'}} WHERE ResultClass = Win32_DeviceMemoryAddress";
             using var searcher = new ManagementObjectSearcher(query);
+            searcher.Options.Timeout = TimeSpan.FromSeconds(10);
 
             ulong maxRangeBytes = 0;
-            foreach (ManagementBaseObject mem in searcher.Get())
+            using ManagementObjectCollection collection = searcher.Get();
+            foreach (ManagementBaseObject mem in collection)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 using (mem)
                 {
                     if (TryConvertToUInt64(mem["StartingAddress"], out ulong startAddr) &&
@@ -530,6 +551,10 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
 
             _logger.LogInfo("ReBAR", $"Max PCI BAR range = {rangeFormatted} (<= 512 MB) -> Resizable BAR is Disabled.");
             return (ResizableBarStatus.Disabled, maxRangeBytes, $"Legacy BAR allocation: {rangeFormatted}", "ReBar_Reason_LegacyBarAllocation", rangeFormatted);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {

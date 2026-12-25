@@ -103,6 +103,12 @@ public sealed class LocalizationServiceTests : IDisposable
             Assert.False(string.IsNullOrWhiteSpace(en[key]), $"en.json has blank value for '{key}'.");
             Assert.False(string.IsNullOrWhiteSpace(ru[key]), $"ru.json has blank value for '{key}'.");
             Assert.False(string.IsNullOrWhiteSpace(uk[key]), $"uk.json has blank value for '{key}'.");
+            Assert.DoesNotContain('\u2014', en[key]);
+            Assert.DoesNotContain('\u2013', en[key]);
+            Assert.DoesNotContain('\u2014', ru[key]);
+            Assert.DoesNotContain('\u2013', ru[key]);
+            Assert.DoesNotContain('\u2014', uk[key]);
+            Assert.DoesNotContain('\u2013', uk[key]);
 
             string[] enPlaceholders = ExtractFormatPlaceholderIndices(en[key]);
             string[] ruPlaceholders = ExtractFormatPlaceholderIndices(ru[key]);

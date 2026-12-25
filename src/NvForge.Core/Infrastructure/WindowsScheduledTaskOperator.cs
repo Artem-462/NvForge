@@ -98,10 +98,13 @@ public sealed partial class WindowsScheduledTaskOperator : IScheduledTaskOperato
         try
         {
             var scope = new ManagementScope(@"\\.\ROOT\Microsoft\Windows\TaskScheduler");
+            scope.Options.Timeout = TimeSpan.FromSeconds(10);
             scope.Connect();
             var query = new ObjectQuery("SELECT TaskName, TaskPath, State FROM MSFT_ScheduledTask");
             using var searcher = new ManagementObjectSearcher(scope, query);
-            foreach (ManagementBaseObject obj in searcher.Get())
+            searcher.Options.Timeout = TimeSpan.FromSeconds(10);
+            using ManagementObjectCollection collection = searcher.Get();
+            foreach (ManagementBaseObject obj in collection)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using (obj)
@@ -122,6 +125,10 @@ public sealed partial class WindowsScheduledTaskOperator : IScheduledTaskOperato
             }
 
             return results;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -149,6 +156,10 @@ public sealed partial class WindowsScheduledTaskOperator : IScheduledTaskOperato
                 string taskName = Path.GetFileName(filePath);
                 results.Add(new ScheduledTaskEntry(fullTaskPath, taskName, "Discovered"));
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {

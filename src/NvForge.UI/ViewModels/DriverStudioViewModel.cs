@@ -42,7 +42,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
     private NvPurgePlan? _lastPurgePlan;
     private DriverInstallerInspectionResult? _lastInspection;
-    private bool _hasInitializedReadOnly;
+    private int _initStarted;
     private GpuInfo? _detectedGpu;
     private WindowsSystemInfo? _detectedWindows;
     private CancellationTokenSource? _lookupCts;
@@ -56,10 +56,13 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     private object[] _driverFinderStatusArgs = [];
     private string? _stripperStatusKey;
     private object[] _stripperStatusArgs = [];
+    private string? _stripperBusyKey;
+    private string? _driverFinderBusyKey;
     private string? _safeBootWarningKey;
     private bool _disposed;
 
     public event EventHandler? DriverLookupStateChanged;
+    public event EventHandler? SetupInstallerExited;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNvPurgeTab))]
@@ -177,13 +180,22 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanInspectInstaller))]
+    [NotifyPropertyChangedFor(nameof(BuildCleanInstallerButtonText))]
     [NotifyCanExecuteChangedFor(nameof(InspectInstallerCommand))]
     private bool _isStripperBusy;
+
+    [ObservableProperty]
+    private string _stripperBusyText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanLaunchSetupExe))]
+    private bool _isLaunchingSetup;
 
     [ObservableProperty]
     private bool _hasInspectedInstaller;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LaunchSetupButtonText))]
     private bool _useCleanInstallFlag = true;
 
     [ObservableProperty]
@@ -192,6 +204,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasBuiltOutput))]
+    [NotifyPropertyChangedFor(nameof(CanOpenBuiltOutputFolder))]
     private string _builtOutputDirectory = string.Empty;
 
     [ObservableProperty]
@@ -199,6 +212,8 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     private string _builtSetupExePath = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanLaunchSetupExe))]
+    [NotifyPropertyChangedFor(nameof(CanOpenBuiltOutputFolder))]
     private bool _lastBuildWasLive;
 
     [ObservableProperty]
@@ -216,6 +231,9 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
     [ObservableProperty]
     private bool _isCheckingDriverUpdates;
+
+    [ObservableProperty]
+    private string _driverFinderBusyText = string.Empty;
 
     [ObservableProperty]
     private bool _isManualSelectionExpanded;
@@ -330,8 +348,6 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         CurrentBootMode = _bootModeProvider.GetBootMode();
         IsAdministrator = _privilegeChecker.IsAdministrator();
         _localization.LanguageChanged += OnLocalizationLanguageChanged;
-        RefreshSevenZipDetection();
-        RefreshWuPolicyStatus();
     }
 
     public ObservableCollection<SelectablePurgeDriverPackage> PurgeDriverPackages { get; } = [];
@@ -365,7 +381,13 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     public bool CanInspectInstaller => HasInstallerSelected && !IsStripperBusy;
     public bool HasSanitizedCfgPreview => !string.IsNullOrWhiteSpace(SanitizedSetupCfgPreview);
     public bool HasBuiltOutput => !string.IsNullOrWhiteSpace(BuiltOutputDirectory);
-    public bool CanLaunchSetupExe => LastBuildWasLive && !string.IsNullOrWhiteSpace(BuiltSetupExePath);
+    public bool CanLaunchSetupExe => LastBuildWasLive && !string.IsNullOrWhiteSpace(BuiltSetupExePath) && !IsLaunchingSetup;
+    public bool CanOpenBuiltOutputFolder => LastBuildWasLive && HasBuiltOutput;
+    public bool HasDriverFinderBusyText => !string.IsNullOrWhiteSpace(DriverFinderBusyText);
+
+    public string LaunchSetupButtonText => UseCleanInstallFlag
+        ? _localization.Format("Stripper_LaunchSetupWithFlagFormat", "-clean")
+        : _localization.GetString("Stripper_LaunchSetupButton");
 
     public bool HasPurgeDrivers => PurgeDriverPackages.Count > 0;
     public bool HasPurgeServices => PurgeServices.Count > 0;
@@ -393,9 +415,11 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         ? _localization.GetString("NvPurge_ExecuteDryRunButton")
         : _localization.GetString("NvPurge_ExecuteLiveButton");
 
-    public string BuildCleanInstallerButtonText => IsDryRunMode
-        ? _localization.GetString("Stripper_BuildDryRunButton")
-        : _localization.GetString("Stripper_BuildLiveButton");
+    public string BuildCleanInstallerButtonText => IsStripperBusy
+        ? _localization.GetString("Stripper_BuildingButton")
+        : (IsDryRunMode
+            ? _localization.GetString("Stripper_BuildDryRunButton")
+            : _localization.GetString("Stripper_BuildLiveButton"));
 
     public string CleanCachesButtonText => IsDryRunMode
         ? _localization.GetString("Cache_CleanDryRunButton")
@@ -497,12 +521,63 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// Stores detected local GPU and OS metadata without performing any network calls.
+    /// Stores detected local GPU and OS metadata without performing any network calls
+    /// and updates or clears any stale driver comparison badge immediately.
     /// </summary>
     public void UpdateSystemContext(GpuInfo? gpu, WindowsSystemInfo? windows)
     {
+        string? previousGpuName = _detectedGpu?.Name;
         _detectedGpu = gpu;
         _detectedWindows = windows;
+
+        GpuArchitecture detectedArch = gpu is { IsDetected: true, IsNvidia: true }
+            ? gpu.Architecture
+            : GpuArchitecture.Unknown;
+
+        foreach (SelectableStripperComponent opt in OptionalComponents)
+        {
+            opt.UpdateArchitecture(detectedArch);
+        }
+
+        if (LatestDriverLookup is { Succeeded: true } existing)
+        {
+            bool gpuMissingOrChanged =
+                gpu is null ||
+                !gpu.IsDetected ||
+                !gpu.IsNvidia ||
+                (!string.IsNullOrWhiteSpace(previousGpuName) &&
+                 !string.Equals(previousGpuName, gpu.Name, StringComparison.OrdinalIgnoreCase));
+
+            if (gpuMissingOrChanged)
+            {
+                LatestDriverLookup = null;
+                HasDriverLookupError = false;
+                ClearDriverFinderStatus();
+                RaiseDriverLookupStateChanged();
+            }
+            else
+            {
+                string rawInstalled = !string.IsNullOrWhiteSpace(gpu!.FormattedDriverVersion) &&
+                                      !string.Equals(gpu.FormattedDriverVersion, "Unknown", StringComparison.OrdinalIgnoreCase) &&
+                                      !string.Equals(gpu.FormattedDriverVersion, "N/A", StringComparison.OrdinalIgnoreCase)
+                    ? gpu.FormattedDriverVersion
+                    : gpu.RawDriverVersion;
+
+                string resolvedInstalled = NvidiaCatalogMatcher.ResolveInstalledVersionString(rawInstalled);
+                if (!string.Equals(resolvedInstalled, existing.InstalledVersion, StringComparison.OrdinalIgnoreCase))
+                {
+                    (DriverComparisonStatus cmpStatus, string cmpSummary) =
+                        NvidiaCatalogMatcher.EvaluateComparison(resolvedInstalled, existing.LatestVersion);
+                    LatestDriverLookup = existing with
+                    {
+                        InstalledVersion = resolvedInstalled,
+                        ComparisonStatus = cmpStatus,
+                        ComparisonSummary = cmpSummary
+                    };
+                    RaiseDriverLookupStateChanged();
+                }
+            }
+        }
     }
 
     [RelayCommand]
@@ -514,15 +589,16 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     private async Task InitializeReadOnlyIfNeededAsync()
     {
-        if (_hasInitializedReadOnly)
+        if (Interlocked.CompareExchange(ref _initStarted, 1, 0) != 0)
         {
             return;
         }
 
-        _hasInitializedReadOnly = true;
-        RefreshSevenZipDetection();
-        await ScanPurgePlanAsync();
-        await ScanCachesAsync();
+        Task sevenZipTask = RefreshSevenZipDetectionAsync();
+        Task wuTask = RefreshWuPolicyStatusAsync();
+        Task purgeTask = ScanPurgePlanAsync();
+        Task cacheTask = ScanCachesAsync();
+        await Task.WhenAll(sevenZipTask, wuTask, purgeTask, cacheTask);
     }
 
     [RelayCommand]
@@ -535,7 +611,10 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
         IsPurgeBusy = true;
         HasPurgeStatusMessage = false;
+        IsPurgeStatusError = false;
+        PurgeStatusMessage = string.Empty;
         ShowRebootRecommendation = false;
+        PurgeStepProgressText = string.Empty;
 
         try
         {
@@ -619,6 +698,9 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         }
 
         IsPurgeBusy = true;
+        HasPurgeStatusMessage = false;
+        IsPurgeStatusError = false;
+        PurgeStatusMessage = string.Empty;
         ShowRebootRecommendation = false;
         PurgeStepProgressText = string.Empty;
 
@@ -655,7 +737,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             });
 
             NvPurgeExecutionResult result = await _purgeService.ExecutePurgeAsync(effectivePlan, options, progress);
-            RefreshWuPolicyStatus();
+            await RefreshWuPolicyStatusAsync();
 
             if (result.Blocked)
             {
@@ -708,7 +790,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     private async Task RestoreWindowsUpdatePolicyAsync()
     {
         bool ok = await _purgeService.RestoreWindowsUpdateDriverPolicyAsync(IsDryRunMode);
-        RefreshWuPolicyStatus();
+        await RefreshWuPolicyStatusAsync();
 
         PurgeStatusMessage = ok
             ? (IsDryRunMode
@@ -945,19 +1027,23 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
         if (!IsSevenZipDetected || string.IsNullOrWhiteSpace(SevenZipPath))
         {
-            RefreshSevenZipDetection();
+            await RefreshSevenZipDetectionAsync();
         }
 
         IsStripperBusy = true;
+        SetStripperBusyText("Stripper_BusyInspecting");
         HasStripperStatusMessage = false;
+        IsStripperStatusError = false;
         BuiltOutputDirectory = string.Empty;
         BuiltSetupExePath = string.Empty;
         LastBuildWasLive = false;
 
         try
         {
-            DriverInstallerInspectionResult result =
-                await _stripperService.InspectInstallerAsync(SelectedInstallerPath, SevenZipPath);
+            string installerPath = SelectedInstallerPath;
+            string sevenZipExe = SevenZipPath;
+            DriverInstallerInspectionResult result = await Task.Run(() =>
+                _stripperService.InspectInstallerAsync(installerPath, sevenZipExe));
 
             _lastInspection = result;
             MandatoryComponents.Clear();
@@ -968,15 +1054,17 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             {
                 HasInspectedInstaller = false;
                 SanitizedSetupCfgPreview = string.Empty;
-                StripperStatusMessage = result.ErrorMessage;
-                HasStripperStatusMessage = true;
-                IsStripperStatusError = true;
+                SetStripperRawStatus(ErrorGuidanceResolver.ResolveFormatted(_localization, result.ErrorMessage), isError: true);
                 return;
             }
 
+            GpuArchitecture currentArch = _detectedGpu is { IsDetected: true, IsNvidia: true }
+                ? _detectedGpu.Architecture
+                : GpuArchitecture.Unknown;
+
             foreach (DriverStripperComponent comp in result.Components)
             {
-                var wrapper = new SelectableStripperComponent(comp, OnOptionalComponentSelectionChanged);
+                var wrapper = new SelectableStripperComponent(comp, _localization, currentArch, OnOptionalComponentSelectionChanged);
                 switch (comp.Category)
                 {
                     case StripperComponentCategory.Mandatory:
@@ -994,23 +1082,21 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             HasInspectedInstaller = true;
             UpdateSanitizedSetupCfgPreview();
 
-            StripperStatusMessage = _localization.Format(
+            SetStripperStatus(
                 "Stripper_InspectionSuccess",
+                isError: false,
                 MandatoryComponents.Count,
                 OptionalComponents.Count,
                 AutoStrippedComponents.Count);
-            HasStripperStatusMessage = true;
-            IsStripperStatusError = false;
         }
         catch (Exception ex)
         {
-            StripperStatusMessage = ex.Message;
-            HasStripperStatusMessage = true;
-            IsStripperStatusError = true;
+            SetStripperRawStatus(ErrorGuidanceResolver.ResolveFormatted(_localization, ex.Message, exception: ex), isError: true);
             _logger.LogError("DriverStripper", $"Installer inspection failed: {ex.Message}");
         }
         finally
         {
+            ClearStripperBusyText();
             IsStripperBusy = false;
         }
     }
@@ -1024,7 +1110,12 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         }
 
         IsStripperBusy = true;
+        SetStripperBusyText("Stripper_BusyBuilding");
         HasStripperStatusMessage = false;
+        IsStripperStatusError = false;
+        BuiltOutputDirectory = string.Empty;
+        BuiltSetupExePath = string.Empty;
+        LastBuildWasLive = false;
 
         try
         {
@@ -1048,12 +1139,11 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
                 IsDryRun = IsDryRunMode
             };
 
-            DriverStripperBuildResult buildResult = await _stripperService.BuildCleanInstallerAsync(request);
+            DriverStripperBuildResult buildResult = await Task.Run(() =>
+                _stripperService.BuildCleanInstallerAsync(request));
             if (!buildResult.Succeeded)
             {
-                StripperStatusMessage = buildResult.ErrorMessage;
-                HasStripperStatusMessage = true;
-                IsStripperStatusError = true;
+                SetStripperRawStatus(ErrorGuidanceResolver.ResolveFormatted(_localization, buildResult.ErrorMessage), isError: true);
                 return;
             }
 
@@ -1066,56 +1156,79 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
                 SanitizedSetupCfgPreview = buildResult.SanitizedSetupCfgXml;
             }
 
-            StripperStatusMessage = buildResult.WasDryRun
-                ? _localization.Format("Stripper_BuildDryRunComplete", buildResult.OutputDirectory)
-                : _localization.Format("Stripper_BuildLiveComplete", buildResult.OutputDirectory);
-            HasStripperStatusMessage = true;
-            IsStripperStatusError = false;
+            SetStripperStatus(
+                buildResult.WasDryRun ? "Stripper_BuildDryRunComplete" : "Stripper_BuildLiveComplete",
+                isError: false,
+                buildResult.OutputDirectory);
         }
         catch (Exception ex)
         {
-            StripperStatusMessage = ex.Message;
-            HasStripperStatusMessage = true;
-            IsStripperStatusError = true;
+            SetStripperRawStatus(ErrorGuidanceResolver.ResolveFormatted(_localization, ex.Message, exception: ex), isError: true);
             _logger.LogError("DriverStripper", $"Build failed: {ex.Message}");
         }
         finally
         {
+            ClearStripperBusyText();
             IsStripperBusy = false;
         }
     }
 
     [RelayCommand]
-    private void LaunchCleanSetup()
+    private async Task LaunchCleanSetupAsync()
     {
         if (!CanLaunchSetupExe)
         {
             return;
         }
 
-        AuthenticodeVerificationResult sigCheck = _stripperService.VerifySetupExecutableSignature(BuiltSetupExePath);
-        if (!sigCheck.IsValid)
-        {
-            string msg = $"Blocked launching untrusted setup.exe: {sigCheck.FailureReason}";
-            _logger.LogError("DriverStripper", $"[SECURITY] {msg}");
-            SetStripperRawStatus(msg, isError: true);
-            return;
-        }
+        string setupExePath = BuiltSetupExePath;
+        string outputDirectory = BuiltOutputDirectory;
+        bool useCleanFlag = UseCleanInstallFlag;
 
-        string[] args = UseCleanInstallFlag ? ["-clean"] : Array.Empty<string>();
-        bool launched = _shellLauncher.LaunchProcess(
-            BuiltSetupExePath,
-            args,
-            workingDirectory: BuiltOutputDirectory,
-            runAsAdmin: true);
+        IsLaunchingSetup = true;
+        SetStripperBusyText("Stripper_BusyVerifyingSetup");
 
-        if (launched)
+        try
         {
-            _logger.LogInfo("DriverStripper", $"Launched official NVIDIA setup.exe {(UseCleanInstallFlag ? "with -clean" : string.Empty)} from '{BuiltOutputDirectory}'.");
+            AuthenticodeVerificationResult sigCheck = await Task.Run(() =>
+                _stripperService.VerifySetupExecutableSignature(setupExePath));
+            if (!sigCheck.IsValid)
+            {
+                string msg = $"Blocked launching untrusted setup.exe: {sigCheck.FailureReason}";
+                _logger.LogError("DriverStripper", $"[SECURITY] {msg}");
+                SetStripperRawStatus(ErrorGuidanceResolver.ResolveFormatted(_localization, msg), isError: true);
+                return;
+            }
+
+            ClearStripperBusyText();
+            string[] args = useCleanFlag ? ["-clean"] : Array.Empty<string>();
+            _logger.LogInfo("DriverStripper", $"Launching official NVIDIA setup.exe {(useCleanFlag ? "with -clean" : string.Empty)} from '{outputDirectory}'.");
+
+            bool launched = await _shellLauncher.LaunchProcessAndWaitForExitAsync(
+                setupExePath,
+                args,
+                workingDirectory: outputDirectory,
+                runAsAdmin: true);
+
+            if (launched)
+            {
+                _logger.LogInfo("DriverStripper", "NVIDIA setup.exe finished; triggering automatic diagnostics refresh.");
+                SetupInstallerExited?.Invoke(this, EventArgs.Empty);
+            }
+            else
+            {
+                _logger.LogWarning("DriverStripper", "User cancelled or failed to launch setup.exe.");
+            }
         }
-        else
+        catch (Exception ex)
         {
-            _logger.LogWarning("DriverStripper", "User cancelled or failed to launch setup.exe.");
+            SetStripperRawStatus(ErrorGuidanceResolver.ResolveFormatted(_localization, ex.Message, exception: ex), isError: true);
+            _logger.LogError("DriverStripper", $"Failed to launch setup.exe: {ex.Message}");
+        }
+        finally
+        {
+            ClearStripperBusyText();
+            IsLaunchingSetup = false;
         }
     }
 
@@ -1215,7 +1328,10 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             }
 
             HasDriverLookupError = false;
-            string? existingInstaller = _downloadService.FindExistingInstallerPath(result.SuggestedFileName);
+            SetDriverFinderBusyText("DriverFinder_VerifyingCachedInstaller");
+            string? existingInstaller = await _downloadService.FindExistingInstallerPathAsync(
+                result.SuggestedFileName,
+                cancellationToken: ct);
             if (!string.IsNullOrWhiteSpace(existingInstaller))
             {
                 SelectedInstallerPath = existingInstaller;
@@ -1231,11 +1347,12 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         catch (Exception ex)
         {
             HasDriverLookupError = true;
-            SetDriverFinderRawStatus(ex.Message);
+            SetDriverFinderRawStatus(ErrorGuidanceResolver.ResolveFormatted(_localization, ex.Message, exception: ex));
             _logger.LogError("DriverCatalog", $"Driver lookup failed: {ex.Message}");
         }
         finally
         {
+            ClearDriverFinderBusyText();
             IsCheckingDriverUpdates = false;
             RaiseDriverLookupStateChanged();
         }
@@ -1322,17 +1439,21 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             var progress = new Progress<DriverDownloadProgress>(p =>
             {
                 DownloadProgressPercent = p.Percentage;
-                string downloadedText = ByteSizeFormatter.FormatDetailed(p.BytesDownloaded);
+                string downloadedText = ByteSizeFormatter.FormatDecimal(p.BytesDownloaded);
                 string totalText = p.TotalBytes.HasValue
-                    ? ByteSizeFormatter.FormatDetailed(p.TotalBytes.Value)
+                    ? ByteSizeFormatter.FormatDecimal(p.TotalBytes.Value)
                     : "?";
                 string etaText = p.EstimatedRemaining.HasValue
                     ? p.EstimatedRemaining.Value.ToString(@"mm\:ss", CultureInfo.InvariantCulture)
                     : "--:--";
 
-                DownloadProgressText = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{p.Percentage:F1}% | {downloadedText} / {totalText} | {p.SpeedMegabytesPerSecond:F1} MB/s | ETA {etaText}");
+                DownloadProgressText = _localization.Format(
+                    "DriverFinder_DownloadProgressFormat",
+                    p.Percentage.ToString("F1", CultureInfo.InvariantCulture),
+                    downloadedText,
+                    totalText,
+                    p.SpeedMegabytesPerSecond.ToString("F1", CultureInfo.InvariantCulture),
+                    etaText);
             });
 
             DriverDownloadResult result = await _downloadService.DownloadDriverAsync(
@@ -1355,7 +1476,10 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
 
             if (!result.Succeeded)
             {
-                SetDownloadStatus("DriverFinder_DownloadFailed", isError: true, result.ErrorMessage ?? string.Empty);
+                SetDownloadStatus(
+                    "DriverFinder_DownloadFailed",
+                    isError: true,
+                    ErrorGuidanceResolver.ResolveFormatted(_localization, result.ErrorMessage));
                 return;
             }
 
@@ -1524,6 +1648,7 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(WuPolicyStatusText));
         OnPropertyChanged(nameof(ExecutePurgeButtonText));
         OnPropertyChanged(nameof(BuildCleanInstallerButtonText));
+        OnPropertyChanged(nameof(LaunchSetupButtonText));
         OnPropertyChanged(nameof(CleanCachesButtonText));
         OnPropertyChanged(nameof(SevenZipStatusText));
         OnPropertyChanged(nameof(DownloadSevenZipButtonText));
@@ -1540,6 +1665,11 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         foreach (SelectablePurgeService service in PurgeServices)
         {
             service.RefreshLocalizedTexts();
+        }
+
+        foreach (SelectableStripperComponent opt in OptionalComponents)
+        {
+            opt.RefreshLocalizedTexts();
         }
 
         foreach (SelectableCacheTarget target in CacheTargets)
@@ -1644,6 +1774,43 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         {
             SafeBootWarningMessage = _localization.GetString(_safeBootWarningKey);
         }
+
+        if (!string.IsNullOrWhiteSpace(_stripperBusyKey))
+        {
+            StripperBusyText = _localization.GetString(_stripperBusyKey);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_driverFinderBusyKey))
+        {
+            DriverFinderBusyText = _localization.GetString(_driverFinderBusyKey);
+            OnPropertyChanged(nameof(HasDriverFinderBusyText));
+        }
+    }
+
+    private void SetStripperBusyText(string key)
+    {
+        _stripperBusyKey = key;
+        StripperBusyText = _localization.GetString(key);
+    }
+
+    private void ClearStripperBusyText()
+    {
+        _stripperBusyKey = null;
+        StripperBusyText = string.Empty;
+    }
+
+    private void SetDriverFinderBusyText(string key)
+    {
+        _driverFinderBusyKey = key;
+        DriverFinderBusyText = _localization.GetString(key);
+        OnPropertyChanged(nameof(HasDriverFinderBusyText));
+    }
+
+    private void ClearDriverFinderBusyText()
+    {
+        _driverFinderBusyKey = null;
+        DriverFinderBusyText = string.Empty;
+        OnPropertyChanged(nameof(HasDriverFinderBusyText));
     }
 
     private void SetStripperStatus(string key, bool isError, params object[] args)
@@ -1673,8 +1840,11 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        AppSettings current = _settingsService.Load();
-        _settingsService.Save(current with { SchemaVersion = 1, SevenZipPath = path });
+        _ = Task.Run(() =>
+        {
+            AppSettings current = _settingsService.Load();
+            _settingsService.Save(current with { SchemaVersion = 1, SevenZipPath = path });
+        });
     }
 
     private async Task EnsureManualSeriesLoadedAsync(
@@ -1808,10 +1978,19 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         DriverLookupStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void RefreshSevenZipDetection()
+    private async Task RefreshSevenZipDetectionAsync()
     {
-        string? savedPath = _settingsService?.Load().SevenZipPath;
-        string? detected = _stripperService.DetectSevenZipPath(savedPath);
+        string? detected = await Task.Run(() =>
+        {
+            string? savedPath = _settingsService?.Load().SevenZipPath;
+            return _stripperService.DetectSevenZipPath(savedPath);
+        });
+
+        if (_disposed)
+        {
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(detected))
         {
             SevenZipPath = detected;
@@ -1824,9 +2003,14 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         }
     }
 
-    private void RefreshWuPolicyStatus()
+    private async Task RefreshWuPolicyStatusAsync()
     {
-        WindowsUpdateDriverPolicyStatus status = _purgeService.GetWindowsUpdateDriverPolicyStatus();
+        WindowsUpdateDriverPolicyStatus status = await Task.Run(() => _purgeService.GetWindowsUpdateDriverPolicyStatus());
+        if (_disposed)
+        {
+            return;
+        }
+
         IsWuDriverPolicyPaused = status.IsPaused;
     }
 
@@ -1972,11 +2156,19 @@ public sealed partial class SelectablePurgeRegistryRoot : ObservableObject
 
 public sealed partial class SelectableStripperComponent : ObservableObject
 {
+    private readonly ILocalizationService? _localization;
     private readonly Action? _onChanged;
+    private GpuArchitecture _gpuArchitecture;
 
-    public SelectableStripperComponent(DriverStripperComponent model, Action? onChanged = null)
+    public SelectableStripperComponent(
+        DriverStripperComponent model,
+        ILocalizationService? localization = null,
+        GpuArchitecture gpuArchitecture = GpuArchitecture.Unknown,
+        Action? onChanged = null)
     {
         Model = model;
+        _localization = localization;
+        _gpuArchitecture = gpuArchitecture;
         _onChanged = onChanged;
         _isSelected = model.IsSelected;
     }
@@ -1990,11 +2182,127 @@ public sealed partial class SelectableStripperComponent : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
+    [ObservableProperty]
+    private bool _isHelpExpanded;
+
+    public bool IsRecommendedBadge =>
+        Name.Equals("PhysX", StringComparison.OrdinalIgnoreCase) ||
+        Name.Equals("MSVCRT", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsNotNeededBadge =>
+        Name.Equals("PPC", StringComparison.OrdinalIgnoreCase) &&
+        IsNonVirtualLinkArchitecture(_gpuArchitecture);
+
+    public string RecommendationBadgeText
+    {
+        get
+        {
+            if (_localization is null)
+            {
+                return string.Empty;
+            }
+
+            if (IsRecommendedBadge)
+            {
+                return _localization.GetString("Stripper_ModBadge_Recommended");
+            }
+
+            if (IsNotNeededBadge)
+            {
+                return _localization.GetString("Stripper_ModBadge_NotNeeded");
+            }
+
+            return _localization.GetString("Stripper_ModBadge_Optional");
+        }
+    }
+
+    public string HelpText
+    {
+        get
+        {
+            if (_localization is null)
+            {
+                return string.Empty;
+            }
+
+            if (Name.Equals("PhysX", StringComparison.OrdinalIgnoreCase))
+            {
+                return _localization.GetString("Stripper_ModHelp_PhysX");
+            }
+
+            if (Name.Equals("HDAudio", StringComparison.OrdinalIgnoreCase))
+            {
+                return _localization.GetString("Stripper_ModHelp_HDAudio");
+            }
+
+            if (Name.Equals("MSVCRT", StringComparison.OrdinalIgnoreCase))
+            {
+                return _localization.GetString("Stripper_ModHelp_MSVCRT");
+            }
+
+            if (Name.Equals("NvApp", StringComparison.OrdinalIgnoreCase))
+            {
+                return _localization.GetString("Stripper_ModHelp_NvApp");
+            }
+
+            if (Name.Equals("FrameViewSDK", StringComparison.OrdinalIgnoreCase))
+            {
+                return _localization.GetString("Stripper_ModHelp_FrameViewSDK");
+            }
+
+            if (Name.Equals("PPC", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_gpuArchitecture == GpuArchitecture.Turing)
+                {
+                    return _localization.GetString("Stripper_ModHelp_PPC_Turing");
+                }
+
+                if (IsNonVirtualLinkArchitecture(_gpuArchitecture))
+                {
+                    return _localization.GetString("Stripper_ModHelp_PPC_NotNeeded");
+                }
+
+                return _localization.GetString("Stripper_ModHelp_PPC_Unknown");
+            }
+
+            return _localization.GetString("Stripper_ModHelp_Generic");
+        }
+    }
+
+    public void UpdateArchitecture(GpuArchitecture architecture)
+    {
+        if (_gpuArchitecture == architecture)
+        {
+            return;
+        }
+
+        _gpuArchitecture = architecture;
+        RefreshLocalizedTexts();
+    }
+
+    public void RefreshLocalizedTexts()
+    {
+        OnPropertyChanged(nameof(IsRecommendedBadge));
+        OnPropertyChanged(nameof(IsNotNeededBadge));
+        OnPropertyChanged(nameof(RecommendationBadgeText));
+        OnPropertyChanged(nameof(HelpText));
+    }
+
     partial void OnIsSelectedChanged(bool value)
     {
         Model.IsSelected = value;
         _onChanged?.Invoke();
     }
+
+    private static bool IsNonVirtualLinkArchitecture(GpuArchitecture arch) =>
+        arch is GpuArchitecture.Kepler or
+                GpuArchitecture.Maxwell or
+                GpuArchitecture.Pascal or
+                GpuArchitecture.Volta or
+                GpuArchitecture.Ampere or
+                GpuArchitecture.AdaLovelace or
+                GpuArchitecture.Blackwell or
+                GpuArchitecture.Hopper;
 }
 
 public sealed partial class SelectableCacheTarget : ObservableObject

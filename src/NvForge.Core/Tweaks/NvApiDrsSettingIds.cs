@@ -66,6 +66,15 @@ public static class NvApiDrsSettingIds
     /// </summary>
     public static byte[] RbarSizeLimitDefaultBytes => [0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00];
 
+    public static IReadOnlyList<uint> AuxiliaryLowLatencyIds { get; } =
+    [
+        UltraLowLatencyCplState,
+        UltraLowLatencyEnabled
+    ];
+
+    public static bool IsAuxiliaryLowLatencySettingId(uint settingId) =>
+        settingId == UltraLowLatencyCplState || settingId == UltraLowLatencyEnabled;
+
     public static IReadOnlyList<uint> AllTrackedIds { get; } =
     [
         UltraLowLatencyCplState,

@@ -66,7 +66,8 @@ public sealed record NvmlRawTuningCapabilities(
     uint? ShutdownTemperatureThresholdC,
     bool HasSetPowerLimitExport,
     bool HasSetFanSpeedExport,
-    bool HasSetDefaultFanSpeedExport);
+    bool HasSetDefaultFanSpeedExport,
+    string? PciDeviceId = null);
 
 /// <summary>
 /// Abstraction over NVIDIA Management Library (nvml.dll) telemetry and safe power/fan controls.

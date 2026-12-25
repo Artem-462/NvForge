@@ -14,6 +14,8 @@ public sealed class GameDiscoveryService
     private const int MaxExeScanDepth = 4;
     private const int MaxExeCandidatesPerGame = 64;
 
+    private static readonly char[] PathSeparators = ['\\', '/'];
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true
@@ -812,7 +814,7 @@ public sealed class GameDiscoveryService
 
     private static bool ContainsPathTraversal(string value)
     {
-        string[] segments = value.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+        string[] segments = value.Split(PathSeparators, StringSplitOptions.RemoveEmptyEntries);
         return segments.Any(seg => seg == "..");
     }
 

@@ -16,6 +16,7 @@ namespace NvForge.Core.Services;
 public sealed partial class DriverStripperService
 {
     public const long MaxSetupCfgBytes = 2 * 1024 * 1024;
+    public const long MinExtractionFreeSpaceBytes = 3L * 1024 * 1024 * 1024;
 
     public static IReadOnlyList<string> MandatoryDirectories { get; } =
     [
@@ -35,9 +36,15 @@ public sealed partial class DriverStripperService
     [
         "PhysX",
         "HDAudio",
+        "MSVCRT",
         "PPC",
         "NvApp",
         "FrameViewSDK"
+    ];
+
+    public static IReadOnlyList<string> DefaultSelectedOptionalDirectories { get; } =
+    [
+        "MSVCRT"
     ];
 
     public static IReadOnlyList<string> KnownAutoStrippedDirectories { get; } =
@@ -68,6 +75,9 @@ public sealed partial class DriverStripperService
     private static readonly HashSet<string> OptionalDirSet =
         new(KnownOptionalDirectories, StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> DefaultSelectedOptionalDirSet =
+        new(DefaultSelectedOptionalDirectories, StringComparer.OrdinalIgnoreCase);
+
     private static readonly HashSet<string> StrippedFileTokens =
         new(StringComparer.OrdinalIgnoreCase)
         {
@@ -87,19 +97,22 @@ public sealed partial class DriverStripperService
     private readonly IEnvironmentPathProvider _env;
     private readonly IDiagnosticLogger _logger;
     private readonly IAuthenticodeVerifier _authenticodeVerifier;
+    private readonly Func<string, long?> _availableFreeSpaceProvider;
 
     public DriverStripperService(
         ISystemCommandRunner commandRunner,
         IFileSystemOperator fileSystem,
         IEnvironmentPathProvider env,
         IDiagnosticLogger logger,
-        IAuthenticodeVerifier? authenticodeVerifier = null)
+        IAuthenticodeVerifier? authenticodeVerifier = null,
+        Func<string, long?>? availableFreeSpaceProvider = null)
     {
         _commandRunner = commandRunner ?? throw new ArgumentNullException(nameof(commandRunner));
         _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
         _env = env ?? throw new ArgumentNullException(nameof(env));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _authenticodeVerifier = authenticodeVerifier ?? new WindowsAuthenticodeVerifier();
+        _availableFreeSpaceProvider = availableFreeSpaceProvider ?? TryGetAvailableFreeSpaceBytes;
     }
 
     public static (bool IsValid, string? ErrorMessage) ValidateSevenZipPath(
@@ -265,7 +278,7 @@ public sealed partial class DriverStripperService
                     IsMandatory: false,
                     CanToggle: true)
                 {
-                    IsSelected = false
+                    IsSelected = DefaultSelectedOptionalDirSet.Contains(dir)
                 });
             }
             else
@@ -473,28 +486,65 @@ public sealed partial class DriverStripperService
         string? rawSetupCfgXml = null;
         if (parsed.RootFiles.Any(f => string.Equals(f, "setup.cfg", StringComparison.OrdinalIgnoreCase)))
         {
-            CommandExecutionResult cfgResult = await _commandRunner.RunAsync(
-                normalizedSevenZipPath,
-                ["x", "-so", "--", installerExePath, "setup.cfg"],
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            if (cfgResult.IsSuccess && !string.IsNullOrWhiteSpace(cfgResult.StandardOutput))
+            // Extract setup.cfg to an isolated temp directory instead of piping via `-so`
+            // so UTF-8 XML bytes are never mangled by the Windows console OEM/ANSI codepage.
+            string cfgTempDir = Path.Combine(_env.TempDirectory, $"NvForge_InspectCfg_{Guid.NewGuid():N}");
+            string extractedCfgPath = Path.Combine(cfgTempDir, "setup.cfg");
+            try
             {
-                if (cfgResult.StandardOutput.Length > MaxSetupCfgBytes)
-                {
-                    string sizeMsg = $"Archive setup.cfg exceeds maximum allowed size ({MaxSetupCfgBytes} bytes).";
-                    _logger.LogError("DriverStripper", $"[SECURITY] {sizeMsg}");
-                    return new DriverInstallerInspectionResult(
-                        false,
-                        installerExePath,
-                        normalizedSevenZipPath,
-                        Array.Empty<DriverStripperComponent>(),
-                        Array.Empty<string>(),
-                        null,
-                        sizeMsg);
-                }
+                _fileSystem.CreateDirectory(cfgTempDir);
+                CommandExecutionResult cfgResult = await _commandRunner.RunAsync(
+                    normalizedSevenZipPath,
+                    ["x", "-y", $"-o{cfgTempDir}", "--", installerExePath, "setup.cfg"],
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
 
-                rawSetupCfgXml = cfgResult.StandardOutput;
+                if (cfgResult.IsSuccess && _fileSystem.FileExists(extractedCfgPath))
+                {
+                    if (_fileSystem.IsReparsePoint(extractedCfgPath))
+                    {
+                        const string linkMsg = "Extracted setup.cfg is a reparse point; aborting inspection.";
+                        _logger.LogError("DriverStripper", $"[SECURITY] {linkMsg}");
+                        return new DriverInstallerInspectionResult(
+                            false,
+                            installerExePath,
+                            normalizedSevenZipPath,
+                            Array.Empty<DriverStripperComponent>(),
+                            Array.Empty<string>(),
+                            null,
+                            linkMsg);
+                    }
+
+                    long? cfgLen = _fileSystem.TryGetFileLength(extractedCfgPath);
+                    if (!cfgLen.HasValue || cfgLen.Value > MaxSetupCfgBytes)
+                    {
+                        string sizeMsg = $"Archive setup.cfg exceeds maximum allowed size ({MaxSetupCfgBytes} bytes).";
+                        _logger.LogError("DriverStripper", $"[SECURITY] {sizeMsg}");
+                        return new DriverInstallerInspectionResult(
+                            false,
+                            installerExePath,
+                            normalizedSevenZipPath,
+                            Array.Empty<DriverStripperComponent>(),
+                            Array.Empty<string>(),
+                            null,
+                            sizeMsg);
+                    }
+
+                    rawSetupCfgXml = _fileSystem.ReadAllText(extractedCfgPath);
+                }
+            }
+            finally
+            {
+                try
+                {
+                    if (_fileSystem.DirectoryExists(cfgTempDir))
+                    {
+                        _ = _fileSystem.CleanDirectoryContents(cfgTempDir, removeRootDirectory: true, CancellationToken.None);
+                    }
+                }
+                catch
+                {
+                    // Best-effort cleanup of temp inspection directory.
+                }
             }
         }
 
@@ -640,6 +690,23 @@ public sealed partial class DriverStripperService
         }
 
         string normalizedSevenZipPath = request.SevenZipPath.Trim();
+
+        long? availableFreeBytes = _availableFreeSpaceProvider(_env.TempDirectory);
+        if (availableFreeBytes.HasValue && availableFreeBytes.Value < MinExtractionFreeSpaceBytes)
+        {
+            string msg = $"InsufficientDiskSpace: Extracting the clean driver installer requires at least {ByteSizeFormatter.FormatDetailed(MinExtractionFreeSpaceBytes)} free disk space ({ByteSizeFormatter.FormatDetailed(availableFreeBytes.Value)} available).";
+            _logger.LogError("DriverStripper", msg);
+            return new DriverStripperBuildResult(
+                false,
+                WasDryRun: false,
+                outputDir,
+                setupExePath,
+                keptModules.ToList(),
+                strippedModules,
+                sanitizedPreview,
+                removedCfgEntries,
+                msg);
+        }
 
         // Re-verify archive entries before extraction so Zip Slip or symlinks cannot be extracted.
         CommandExecutionResult preListResult = await _commandRunner.RunAsync(
@@ -1044,6 +1111,31 @@ public sealed partial class DriverStripperService
         }
 
         return false;
+    }
+
+    internal static long? TryGetAvailableFreeSpaceBytes(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            string fullPath = Path.GetFullPath(path);
+            string? root = Path.GetPathRoot(fullPath);
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                return null;
+            }
+
+            var drive = new DriveInfo(root);
+            return drive.IsReady ? drive.AvailableFreeSpace : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._ -]{0,127}\z", RegexOptions.CultureInvariant)]

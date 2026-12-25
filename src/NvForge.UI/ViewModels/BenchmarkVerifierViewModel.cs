@@ -196,10 +196,28 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
 
         IsAdministrator = _privilegeChecker.IsAdministrator();
         ApplyDefaultRunLabels();
+    }
 
-        AppSettings settings = _settingsService.Load();
-        string? detected = _captureService.DetectPresentMonPath(settings.PresentMonPath);
-        PresentMonPath = detected ?? string.Empty;
+    private int _presentMonInitStarted;
+
+    public async Task InitializePresentMonDetectionAsync()
+    {
+        if (_disposed || !string.IsNullOrWhiteSpace(PresentMonPath) ||
+            Interlocked.CompareExchange(ref _presentMonInitStarted, 1, 0) != 0)
+        {
+            return;
+        }
+
+        string? detected = await Task.Run(() =>
+        {
+            AppSettings settings = _settingsService.Load();
+            return _captureService.DetectPresentMonPath(settings.PresentMonPath);
+        });
+
+        if (!_disposed && string.IsNullOrWhiteSpace(PresentMonPath) && !string.IsNullOrWhiteSpace(detected))
+        {
+            PresentMonPath = detected;
+        }
     }
 
     public IReadOnlyList<BenchmarkDurationOption> DurationOptions { get; }
@@ -382,8 +400,12 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
         }
 
         PresentMonPath = dialog.FileName;
-        AppSettings current = _settingsService.Load();
-        _settingsService.Save(current with { SchemaVersion = 1, PresentMonPath = PresentMonPath });
+        string savedPath = PresentMonPath;
+        _ = Task.Run(() =>
+        {
+            AppSettings current = _settingsService.Load();
+            _settingsService.Save(current with { SchemaVersion = 1, PresentMonPath = savedPath });
+        });
         SetStatus("Bench_StatusPresentMonConfigured", isError: false, PresentMonPath);
         _logger.LogInfo("PresentMonCapture", $"Configured PresentMon executable: '{PresentMonPath}'.");
     }
@@ -456,8 +478,12 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
             }
 
             PresentMonPath = result.ExecutablePath;
-            AppSettings current = _settingsService.Load();
-            _settingsService.Save(current with { SchemaVersion = 1, PresentMonPath = PresentMonPath });
+            string savedPath = PresentMonPath;
+            _ = Task.Run(() =>
+            {
+                AppSettings current = _settingsService.Load();
+                _settingsService.Save(current with { SchemaVersion = 1, PresentMonPath = savedPath });
+            });
             SetStatus("ToolDl_PresentMonLiveSuccess", isError: false, result.Version, result.ExecutablePath);
         }
         catch (OperationCanceledException)
@@ -583,8 +609,12 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
             return;
         }
 
-        FrameTimeMetrics metrics = FrameTimeAnalyzer.Analyze(parsed.FrameTimesMs, parsed.DurationSeconds);
-        IReadOnlyList<double> downsampled = FrameTimeChartSampler.Downsample(parsed.FrameTimesMs, FrameTimeChartSampler.DefaultTargetPoints);
+        (FrameTimeMetrics metrics, IReadOnlyList<double> downsampled) = await Task.Run(() =>
+        {
+            FrameTimeMetrics analyzed = FrameTimeAnalyzer.Analyze(parsed.FrameTimesMs, parsed.DurationSeconds);
+            IReadOnlyList<double> sampled = FrameTimeChartSampler.Downsample(parsed.FrameTimesMs, FrameTimeChartSampler.DefaultTargetPoints);
+            return (analyzed, sampled);
+        });
 
         string label = slot == BenchmarkRunSlot.RunA
             ? EffectiveLabel(RunALabel, "Bench_DefaultRunALabel")

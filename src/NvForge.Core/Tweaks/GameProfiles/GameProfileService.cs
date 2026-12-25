@@ -171,7 +171,7 @@ public sealed class GameProfileService
 
         BuildPowerChanges(desired.PowerManagement, existing.Settings, dwordToSet, idsToDelete);
         BuildFrameRateLimitChanges(desired.FrameRateLimitFps, existing.Settings, dwordToSet, idsToDelete);
-        BuildLowLatencyChanges(desired.LowLatency, existing.Settings, dwordToSet, idsToDelete);
+        BuildLowLatencyChanges(desired.LowLatency, existing.Settings, dwordToSet, idsToDelete, checkDriverSupport: true);
         BuildAnisoChanges(desired.AnisotropicFiltering, existing.Settings, dwordToSet, idsToDelete);
         BuildVSyncChanges(desired.VSync, existing.Settings, dwordToSet, idsToDelete);
         BuildReBarChanges(desired.ResizableBar, existing.Settings, dwordToSet, binaryToSet, idsToDelete);
@@ -244,6 +244,34 @@ public sealed class GameProfileService
             SettingsToDelete: idsToDelete.ToList());
 
         NvApiDrsOperationResult opResult = _drsClient.WriteProfileSettings(writeRequest);
+        if (!opResult.Succeeded && opResult.RawStatus == Services.ErrorGuidanceResolver.NvApiSettingNotFound)
+        {
+            List<uint> auxiliaryIds = dwordToSet.Keys
+                .Where(NvApiDrsSettingIds.IsAuxiliaryLowLatencySettingId)
+                .ToList();
+            if (auxiliaryIds.Count > 0)
+            {
+                foreach (uint auxId in auxiliaryIds)
+                {
+                    dwordToSet.Remove(auxId);
+                }
+
+                totalSet = dwordToSet.Count + binaryToSet.Count;
+                _logger.LogWarning(
+                    "GameProfiles.NVAPI",
+                    $"Driver returned -160 for auxiliary Low Latency ID(s) on '{targetProfileName}'. Retrying with driver-supported DRS settings only.");
+
+                var fallbackRequest = writeRequest with
+                {
+                    CreateProfileIfMissing = totalSet > 0,
+                    DwordSettingsToSet = dwordToSet
+                };
+                opResult = totalSet == 0 && totalDelete == 0
+                    ? new NvApiDrsOperationResult(true, 0, "Auxiliary DRS settings skipped.")
+                    : _drsClient.WriteProfileSettings(fallbackRequest);
+            }
+        }
+
         if (opResult.Succeeded)
         {
             _logger.LogInfo(
@@ -380,7 +408,8 @@ public sealed class GameProfileService
                     id,
                     val.DwordValue,
                     val.BinaryValue,
-                    val.ValueType);
+                    val.ValueType,
+                    val.StringValue);
             }
         }
 
@@ -392,7 +421,7 @@ public sealed class GameProfileService
 
         BuildPowerChanges(desired.PowerManagement, emptySettings, dwordToSet, idsToDelete);
         BuildFrameRateLimitChanges(desired.FrameRateLimitFps, emptySettings, dwordToSet, idsToDelete);
-        BuildLowLatencyChanges(desired.LowLatency, emptySettings, dwordToSet, idsToDelete);
+        BuildLowLatencyChanges(desired.LowLatency, emptySettings, dwordToSet, idsToDelete, checkDriverSupport: false);
         BuildAnisoChanges(desired.AnisotropicFiltering, emptySettings, dwordToSet, idsToDelete);
         BuildVSyncChanges(desired.VSync, emptySettings, dwordToSet, idsToDelete);
         BuildReBarChanges(desired.ResizableBar, emptySettings, dwordToSet, binaryToSet, idsToDelete);
@@ -467,9 +496,12 @@ public sealed class GameProfileService
                     $"[DRY-RUN]   Profile '{profile.ProfileName}' [{string.Join(", ", profile.Executables)}] - {profile.Settings.Count} setting(s).");
                 foreach (NipProfileSettingEntry entry in profile.Settings)
                 {
-                    string valText = entry.ValueType == NvApiDrsValueType.Binary
-                        ? $"[{entry.BinaryValue?.Length ?? 0} bytes]"
-                        : $"0x{entry.DwordValue:X8}";
+                    string valText = entry.ValueType switch
+                    {
+                        NvApiDrsValueType.Binary => $"[{entry.BinaryValue?.Length ?? 0} bytes]",
+                        NvApiDrsValueType.UnicodeString => $"\"{entry.StringValue ?? string.Empty}\"",
+                        _ => $"0x{entry.DwordValue:X8}"
+                    };
                     _logger.LogInfo(
                         "GameProfiles.NIP",
                         $"[DRY-RUN]     SET 0x{entry.SettingId:X8} ({entry.SettingNameInfo}) = {valText}");
@@ -492,13 +524,9 @@ public sealed class GameProfileService
 
         foreach (NipProfileDocument profile in profiles)
         {
-            if (profile.Executables.Count == 0)
-            {
-                continue;
-            }
-
             var dwordToSet = new Dictionary<uint, uint>();
             var binaryToSet = new Dictionary<uint, byte[]>();
+            var stringToSet = new Dictionary<uint, string>();
 
             foreach (NipProfileSettingEntry entry in profile.Settings)
             {
@@ -506,22 +534,40 @@ public sealed class GameProfileService
                 {
                     binaryToSet[entry.SettingId] = entry.BinaryValue ?? [];
                 }
+                else if (entry.ValueType == NvApiDrsValueType.UnicodeString)
+                {
+                    stringToSet[entry.SettingId] = entry.StringValue ?? string.Empty;
+                }
                 else
                 {
                     dwordToSet[entry.SettingId] = entry.DwordValue;
                 }
             }
 
-            var request = new NvApiDrsProfileWriteRequest(
-                ProfileName: profile.ProfileName,
-                ExecutableName: profile.Executables[0],
-                AdditionalExecutables: profile.Executables.Skip(1).ToList(),
-                CreateProfileIfMissing: true,
-                DwordSettingsToSet: dwordToSet,
-                BinarySettingsToSet: binaryToSet,
-                SettingsToDelete: Array.Empty<uint>());
+            NvApiDrsOperationResult opResult;
+            if (profile.Executables.Count == 0)
+            {
+                opResult = _drsClient.WriteBaseProfileSettings(
+                    dwordToSet,
+                    binaryToSet,
+                    stringToSet,
+                    Array.Empty<uint>());
+            }
+            else
+            {
+                var request = new NvApiDrsProfileWriteRequest(
+                    ProfileName: profile.ProfileName,
+                    ExecutableName: profile.Executables[0],
+                    AdditionalExecutables: profile.Executables.Skip(1).ToList(),
+                    CreateProfileIfMissing: true,
+                    DwordSettingsToSet: dwordToSet,
+                    BinarySettingsToSet: binaryToSet,
+                    SettingsToDelete: Array.Empty<uint>(),
+                    StringSettingsToSet: stringToSet);
 
-            NvApiDrsOperationResult opResult = _drsClient.WriteProfileSettings(request);
+                opResult = _drsClient.WriteProfileSettings(request);
+            }
+
             if (!opResult.Succeeded)
             {
                 _logger.LogError("GameProfiles.NIP", $"Failed to import profile '{profile.ProfileName}': {opResult.Message}");
@@ -537,7 +583,7 @@ public sealed class GameProfileService
             }
 
             appliedProfiles++;
-            appliedSettings += dwordToSet.Count + binaryToSet.Count;
+            appliedSettings += dwordToSet.Count + binaryToSet.Count + stringToSet.Count;
         }
 
         _logger.LogInfo(
@@ -595,12 +641,16 @@ public sealed class GameProfileService
         }
     }
 
-    private static void BuildLowLatencyChanges(
+    private void BuildLowLatencyChanges(
         GameLowLatencyOption desired,
         IReadOnlyDictionary<uint, NvApiDrsProfileSettingValue> existing,
         IDictionary<uint, uint> dwordToSet,
-        ISet<uint> idsToDelete)
+        ISet<uint> idsToDelete,
+        bool checkDriverSupport)
     {
+        bool supportsCpl = !checkDriverSupport || _drsClient.IsSettingIdSupported(NvApiDrsSettingIds.UltraLowLatencyCplState);
+        bool supportsUll = !checkDriverSupport || _drsClient.IsSettingIdSupported(NvApiDrsSettingIds.UltraLowLatencyEnabled);
+
         switch (desired)
         {
             case GameLowLatencyOption.InheritGlobal:
@@ -609,18 +659,18 @@ public sealed class GameProfileService
                 DeleteIfUserOverride(existing, NvApiDrsSettingIds.MaxPreRenderedFrames, idsToDelete);
                 break;
             case GameLowLatencyOption.Off:
-                dwordToSet[NvApiDrsSettingIds.UltraLowLatencyCplState] = 0u;
-                dwordToSet[NvApiDrsSettingIds.UltraLowLatencyEnabled] = 0u;
+                if (supportsCpl) dwordToSet[NvApiDrsSettingIds.UltraLowLatencyCplState] = 0u;
+                if (supportsUll) dwordToSet[NvApiDrsSettingIds.UltraLowLatencyEnabled] = 0u;
                 dwordToSet[NvApiDrsSettingIds.MaxPreRenderedFrames] = NvApiDrsSettingIds.PreRenderLimitAppControlled;
                 break;
             case GameLowLatencyOption.On:
-                dwordToSet[NvApiDrsSettingIds.UltraLowLatencyCplState] = 1u;
-                dwordToSet[NvApiDrsSettingIds.UltraLowLatencyEnabled] = 0u;
+                if (supportsCpl) dwordToSet[NvApiDrsSettingIds.UltraLowLatencyCplState] = 1u;
+                if (supportsUll) dwordToSet[NvApiDrsSettingIds.UltraLowLatencyEnabled] = 0u;
                 dwordToSet[NvApiDrsSettingIds.MaxPreRenderedFrames] = 1u;
                 break;
             case GameLowLatencyOption.Ultra:
-                dwordToSet[NvApiDrsSettingIds.UltraLowLatencyCplState] = 2u;
-                dwordToSet[NvApiDrsSettingIds.UltraLowLatencyEnabled] = 1u;
+                if (supportsCpl) dwordToSet[NvApiDrsSettingIds.UltraLowLatencyCplState] = 2u;
+                if (supportsUll) dwordToSet[NvApiDrsSettingIds.UltraLowLatencyEnabled] = 1u;
                 dwordToSet[NvApiDrsSettingIds.MaxPreRenderedFrames] = 1u;
                 break;
         }

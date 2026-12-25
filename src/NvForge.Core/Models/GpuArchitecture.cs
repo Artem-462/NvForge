@@ -13,7 +13,8 @@ public enum GpuArchitecture
     Turing = 5,
     Ampere = 6,
     AdaLovelace = 7,
-    Blackwell = 8
+    Blackwell = 8,
+    Hopper = 9
 }
 
 /// <summary>
@@ -34,6 +35,7 @@ public static class GpuArchitectureExtensions
         GpuArchitecture.Ampere => "Ampere",
         GpuArchitecture.AdaLovelace => "Ada Lovelace",
         GpuArchitecture.Blackwell => "Blackwell",
+        GpuArchitecture.Hopper => "Hopper",
         _ => "Unknown"
     };
 }

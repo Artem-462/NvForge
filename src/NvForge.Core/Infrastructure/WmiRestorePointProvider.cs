@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Management;
 using NvForge.Core.Abstractions;
 
@@ -29,6 +30,7 @@ public sealed class WmiRestorePointProvider : IRestorePointProvider
         try
         {
             var scope = new ManagementScope(@"\\.\root\default");
+            scope.Options.Timeout = TimeSpan.FromSeconds(10);
             scope.Connect();
 
             using var restoreClass = new ManagementClass(scope, new ManagementPath("SystemRestore"), null);
@@ -38,11 +40,15 @@ public sealed class WmiRestorePointProvider : IRestorePointProvider
             inParams["EventType"] = EventTypeBeginSystemChange;
 
             using ManagementBaseObject outParams = restoreClass.InvokeMethod("CreateRestorePoint", inParams, null);
-            int returnCode = Convert.ToInt32(outParams["ReturnValue"]);
+            int returnCode = Convert.ToInt32(outParams["ReturnValue"], CultureInfo.InvariantCulture);
 
             return returnCode == 0
                 ? new RestorePointResult(true, "Windows System Restore Point created successfully.", returnCode)
                 : new RestorePointResult(false, $"SystemRestore.CreateRestorePoint returned exit code {returnCode}.", returnCode);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (UnauthorizedAccessException ex)
         {

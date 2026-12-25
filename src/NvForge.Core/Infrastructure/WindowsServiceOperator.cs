@@ -27,7 +27,9 @@ public sealed partial class WindowsServiceOperator : IServiceOperator
         {
             string query = $"SELECT Name, DisplayName, State, StartMode FROM Win32_Service WHERE Name = '{serviceName}'";
             using var searcher = new ManagementObjectSearcher(query);
-            foreach (ManagementBaseObject obj in searcher.Get())
+            searcher.Options.Timeout = TimeSpan.FromSeconds(10);
+            using ManagementObjectCollection collection = searcher.Get();
+            foreach (ManagementBaseObject obj in collection)
             {
                 using (obj)
                 {
@@ -57,7 +59,7 @@ public sealed partial class WindowsServiceOperator : IServiceOperator
             return false;
         }
 
-        WindowsServiceInfo? current = GetService(serviceName);
+        WindowsServiceInfo? current = await Task.Run(() => GetService(serviceName), cancellationToken).ConfigureAwait(false);
         if (current is null)
         {
             return false;
@@ -88,7 +90,7 @@ public sealed partial class WindowsServiceOperator : IServiceOperator
             return false;
         }
 
-        WindowsServiceInfo? current = GetService(serviceName);
+        WindowsServiceInfo? current = await Task.Run(() => GetService(serviceName), cancellationToken).ConfigureAwait(false);
         if (current is null)
         {
             return true;
@@ -115,7 +117,7 @@ public sealed partial class WindowsServiceOperator : IServiceOperator
         while (DateTime.UtcNow < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            WindowsServiceInfo? polled = GetService(serviceName);
+            WindowsServiceInfo? polled = await Task.Run(() => GetService(serviceName), cancellationToken).ConfigureAwait(false);
             if (polled is null || string.Equals(polled.State, "Stopped", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
@@ -124,7 +126,7 @@ public sealed partial class WindowsServiceOperator : IServiceOperator
             await Task.Delay(250, cancellationToken).ConfigureAwait(false);
         }
 
-        WindowsServiceInfo? finalCheck = GetService(serviceName);
+        WindowsServiceInfo? finalCheck = await Task.Run(() => GetService(serviceName), cancellationToken).ConfigureAwait(false);
         return finalCheck is null || string.Equals(finalCheck.State, "Stopped", StringComparison.OrdinalIgnoreCase);
     }
 

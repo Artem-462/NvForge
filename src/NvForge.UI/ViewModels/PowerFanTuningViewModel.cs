@@ -81,7 +81,12 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
     private readonly IDiagnosticLogger _logger;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _passivePollTimer;
+    private readonly StartupTuningStore? _startupStore;
+    private readonly IStartupTaskManager? _startupTaskManager;
+    private readonly Func<string> _executablePathProvider;
 
+    private FanCurveLoopState? _pendingLoopState;
+    private int _loopStateDrainScheduled;
     private GpuTuningCapabilities? _capabilities;
     private double _graphWidth = 520.0;
     private double _graphHeight = 200.0;
@@ -93,6 +98,8 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
     private bool _suppressCurveEvents;
     private string? _statusKey;
     private object[] _statusArgs = [];
+    private string? _startupFeedbackKey;
+    private object[] _startupFeedbackArgs = [];
     private string _controlModeKey = "Tuning_Mode_HardwareAuto";
     private bool _disposed;
 
@@ -100,6 +107,8 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
     [NotifyPropertyChangedFor(nameof(IsLiveMode))]
     [NotifyPropertyChangedFor(nameof(ApplyPowerButtonText))]
     [NotifyPropertyChangedFor(nameof(FanCurveActionButtonText))]
+    [NotifyPropertyChangedFor(nameof(EnableStartupButtonText))]
+    [NotifyPropertyChangedFor(nameof(CanDisableStartup))]
     [NotifyPropertyChangedFor(nameof(ShowNonAdminLiveNotice))]
     private bool _isDryRunMode = true;
 
@@ -268,7 +277,40 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanApplyPowerLimit))]
     [NotifyPropertyChangedFor(nameof(CanToggleFanCurve))]
+    [NotifyPropertyChangedFor(nameof(CanEnableStartup))]
+    [NotifyPropertyChangedFor(nameof(CanDisableStartup))]
     private bool _isBusy;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEnableStartup))]
+    private bool _startupApplyPowerLimit = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEnableStartup))]
+    private bool _startupApplyFanCurve;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StartupStatusDisplay))]
+    [NotifyPropertyChangedFor(nameof(CanDisableStartup))]
+    private bool _isStartupEnabled;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStartupAutoResetWarning))]
+    [NotifyPropertyChangedFor(nameof(StartupAutoResetBannerText))]
+    [NotifyPropertyChangedFor(nameof(StartupStatusDisplay))]
+    private string? _startupAutoResetReason;
+
+    [ObservableProperty]
+    private string _startupFeedbackMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasStartupFeedbackMessage;
+
+    [ObservableProperty]
+    private bool _isStartupFeedbackError;
+
+    [ObservableProperty]
+    private bool _isStartupFeedbackWarning;
 
     public PowerFanTuningViewModel(
         GpuTuningService tuningService,
@@ -276,7 +318,10 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
         IPrivilegeChecker privilegeChecker,
         ILocalizationService localization,
         IDiagnosticLogger logger,
-        Dispatcher? dispatcher = null)
+        Dispatcher? dispatcher = null,
+        StartupTuningStore? startupStore = null,
+        IStartupTaskManager? startupTaskManager = null,
+        Func<string>? executablePathProvider = null)
     {
         _tuningService = tuningService ?? throw new ArgumentNullException(nameof(tuningService));
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
@@ -284,6 +329,9 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
         _localization = localization ?? throw new ArgumentNullException(nameof(localization));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _dispatcher = dispatcher ?? Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+        _startupStore = startupStore;
+        _startupTaskManager = startupTaskManager;
+        _executablePathProvider = executablePathProvider ?? (() => Environment.ProcessPath ?? string.Empty);
 
         _isAdministrator = _privilegeChecker.IsAdministrator();
         _controlModeDisplay = _localization.GetString(_controlModeKey);
@@ -291,6 +339,12 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
         LoadCurvePoints(FanCurveSafetyPolicy.GetDefaultCurvePoints());
         UpdateSafetyNoteText();
         RebuildGraphGeometry();
+
+        if (_startupStore is not null)
+        {
+            StartupTuningProfile saved = _startupStore.Load();
+            ApplyLoadedStartupProfile(saved);
+        }
 
         _tuningService.LoopStateChanged += OnLoopStateChanged;
 
@@ -310,6 +364,39 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
     public bool ShowNonAdminLiveNotice => IsLiveMode && !IsAdministrator;
     public bool CanApplyPowerLimit => !IsBusy && IsPowerControlSupported;
     public bool CanToggleFanCurve => !IsBusy && (IsLiveFanCurveActive || IsFanControlSupported || IsDryRunMode);
+    public bool HasStartupAutoResetWarning => !string.IsNullOrWhiteSpace(StartupAutoResetReason);
+    public bool CanEnableStartup => !IsBusy && (StartupApplyPowerLimit || StartupApplyFanCurve);
+    public bool CanDisableStartup => !IsBusy && (IsStartupEnabled || IsDryRunMode);
+
+    public string EnableStartupButtonText => IsDryRunMode
+        ? _localization.GetString("Tuning_Startup_PreviewButton")
+        : _localization.GetString("Tuning_Startup_EnableButton");
+
+    public string StartupStatusDisplay
+    {
+        get
+        {
+            if (HasStartupAutoResetWarning)
+            {
+                return _localization.GetString("Tuning_Startup_StatusAutoReset");
+            }
+
+            return IsStartupEnabled
+                ? _localization.GetString("Tuning_Startup_StatusArmed")
+                : _localization.GetString("Tuning_Startup_StatusDisabled");
+        }
+    }
+
+    public string StartupAutoResetBannerText => StartupAutoResetReason switch
+    {
+        StartupAutoResetReasons.PendingLockFound => _localization.GetString("Tuning_Startup_WarnPendingLock"),
+        StartupAutoResetReasons.BsodDetected => _localization.GetString("Tuning_Startup_WarnBsod"),
+        StartupAutoResetReasons.DirtyShutdownDetected => _localization.GetString("Tuning_Startup_WarnDirtyShutdown"),
+        StartupAutoResetReasons.GpuTdrDetected => _localization.GetString("Tuning_Startup_WarnGpuTdr"),
+        StartupAutoResetReasons.GpuChanged => _localization.GetString("Tuning_Startup_WarnGpuChanged"),
+        StartupAutoResetReasons.PowerLimitOutOfBounds => _localization.GetString("Tuning_Startup_WarnPowerBounds"),
+        _ => string.Empty
+    };
 
     public bool IsHysteresis2 => SelectedHysteresisC == 2;
     public bool IsHysteresis3 => SelectedHysteresisC == 3;
@@ -361,6 +448,7 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
         {
             IsAdministrator = _privilegeChecker.IsAdministrator();
             _ = RefreshCapabilitiesAsync();
+            _ = RefreshStartupStateAsync();
         }
 
         UpdatePassiveTimerState();
@@ -457,12 +545,12 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
         _isRefreshing = true;
         try
         {
-            (GpuTuningCapabilities caps, NvmlTelemetrySnapshot telemetry) = await Task.Run(() =>
-            {
-                GpuTuningCapabilities c = _tuningService.ReadCapabilities();
-                NvmlTelemetrySnapshot t = _telemetryService.Sample();
-                return (c, t);
-            });
+            Task<GpuTuningCapabilities> capsTask = _tuningService.RefreshCapabilitiesAsync();
+            Task<NvmlTelemetrySnapshot> telemetryTask = Task.Run(() => _telemetryService.Sample());
+            await Task.WhenAll(capsTask, telemetryTask);
+
+            GpuTuningCapabilities caps = await capsTask;
+            NvmlTelemetrySnapshot telemetry = await telemetryTask;
 
             if (_disposed)
             {
@@ -638,6 +726,193 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
     [RelayCommand]
     private void DecrementPointFan(FanCurvePointViewModel? point) => AdjustPointFan(point, -5);
 
+    public async Task RefreshStartupStateAsync()
+    {
+        if (_startupStore is null || _disposed)
+        {
+            return;
+        }
+
+        StartupTuningProfile profile = await Task.Run(() => _startupStore.Load());
+        if (_disposed)
+        {
+            return;
+        }
+
+        ApplyLoadedStartupProfile(profile);
+    }
+
+    [RelayCommand]
+    private async Task EnableStartupAutoApplyAsync()
+    {
+        if (IsBusy || _disposed)
+        {
+            return;
+        }
+
+        if (!StartupApplyPowerLimit && !StartupApplyFanCurve)
+        {
+            SetStartupStatus("Tuning_Startup_StatusSelectOne", error: false, warning: true);
+            return;
+        }
+
+        if (_startupStore is null || _startupTaskManager is null)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            string exePath = _executablePathProvider();
+            bool dryRun = IsDryRunMode;
+
+            if (dryRun)
+            {
+                StartupTaskOperationResult preview = await _startupTaskManager.RegisterStartupTaskAsync(exePath, isDryRun: true);
+                if (!preview.Succeeded)
+                {
+                    SetStartupStatus("Tuning_Startup_StatusTaskError", error: true, warning: false, preview.ErrorMessage);
+                    return;
+                }
+
+                SetStartupStatus("Tuning_Startup_StatusDryRunPreview", error: false, warning: false);
+                return;
+            }
+
+            if (!_privilegeChecker.IsAdministrator())
+            {
+                SetStartupStatus("Tuning_ErrorAdminRequired", error: false, warning: true);
+                return;
+            }
+
+            GpuTuningCapabilities caps = await _tuningService.RefreshCapabilitiesAsync();
+            if (!caps.IsNvmlAvailable || !caps.CapabilitiesSucceeded)
+            {
+                SetStartupStatus("Tuning_ErrorNvmlUnavailable", error: true, warning: false);
+                return;
+            }
+
+            StartupTaskOperationResult regResult = await _startupTaskManager.RegisterStartupTaskAsync(exePath, isDryRun: false);
+            if (regResult.BlockedAdminRequired)
+            {
+                SetStartupStatus("Tuning_ErrorAdminRequired", error: false, warning: true);
+                return;
+            }
+
+            if (!regResult.Succeeded)
+            {
+                SetStartupStatus("Tuning_Startup_StatusTaskError", error: true, warning: false, regResult.ErrorMessage);
+                return;
+            }
+
+            var profile = new StartupTuningProfile
+            {
+                SchemaVersion = 1,
+                IsEnabled = true,
+                ApplyPowerLimit = StartupApplyPowerLimit,
+                TargetPowerLimitWatts = (int)Math.Round(TargetPowerWatts),
+                ApplyFanCurve = StartupApplyFanCurve,
+                FanCurvePoints = BuildCurvePointList(),
+                HysteresisCelsius = SelectedHysteresisC,
+                ExpectedGpuPciId = caps.PciDeviceId ?? string.Empty,
+                LastAppliedUtc = DateTimeOffset.UtcNow,
+                AutoResetReason = null
+            };
+
+            await Task.Run(() =>
+            {
+                _startupStore.ClearCanaryLock();
+                _startupStore.Save(profile);
+            });
+
+            IsStartupEnabled = true;
+            StartupAutoResetReason = null;
+            SetStartupStatus("Tuning_Startup_StatusEnabledSaved", error: false, warning: false);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task DisableStartupAutoApplyAsync()
+    {
+        if (IsBusy || _disposed || _startupStore is null || _startupTaskManager is null)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            bool dryRun = IsDryRunMode;
+            StartupTaskOperationResult result = await _startupTaskManager.UnregisterStartupTaskAsync(dryRun);
+            if (dryRun)
+            {
+                SetStartupStatus("Tuning_Startup_StatusDryRunPreview", error: false, warning: false);
+                return;
+            }
+
+            if (result.BlockedAdminRequired)
+            {
+                SetStartupStatus("Tuning_ErrorAdminRequired", error: false, warning: true);
+                return;
+            }
+
+            if (!result.Succeeded)
+            {
+                SetStartupStatus("Tuning_Startup_StatusTaskError", error: true, warning: false, result.ErrorMessage);
+                return;
+            }
+
+            await Task.Run(() =>
+            {
+                StartupTuningProfile existing = _startupStore.Load();
+                _startupStore.Save(existing with { IsEnabled = false });
+                _startupStore.ClearCanaryLock();
+            });
+
+            IsStartupEnabled = false;
+            SetStartupStatus("Tuning_Startup_StatusDisabledSaved", error: false, warning: false);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task DismissStartupWarningAsync()
+    {
+        StartupAutoResetReason = null;
+        if (_startupStore is null)
+        {
+            return;
+        }
+
+        await Task.Run(() =>
+        {
+            StartupTuningProfile existing = _startupStore.Load();
+            if (!string.IsNullOrWhiteSpace(existing.AutoResetReason))
+            {
+                _startupStore.Save(existing with { AutoResetReason = null });
+            }
+        });
+    }
+
+    private void ApplyLoadedStartupProfile(StartupTuningProfile profile)
+    {
+        IsStartupEnabled = profile.IsEnabled;
+        StartupAutoResetReason = profile.AutoResetReason;
+        if (profile.IsEnabled || profile.ApplyPowerLimit || profile.ApplyFanCurve)
+        {
+            StartupApplyPowerLimit = profile.ApplyPowerLimit;
+            StartupApplyFanCurve = profile.ApplyFanCurve;
+        }
+    }
+
     private void AdjustPointTemp(FanCurvePointViewModel? point, int delta)
     {
         if (point is null)
@@ -684,6 +959,9 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
         OnPropertyChanged(nameof(AdminStatusText));
         OnPropertyChanged(nameof(ApplyPowerButtonText));
         OnPropertyChanged(nameof(FanCurveActionButtonText));
+        OnPropertyChanged(nameof(EnableStartupButtonText));
+        OnPropertyChanged(nameof(StartupStatusDisplay));
+        OnPropertyChanged(nameof(StartupAutoResetBannerText));
         OnPropertyChanged(nameof(ControlModeDisplay));
         ControlModeDisplay = _localization.GetString(_controlModeKey);
 
@@ -702,6 +980,13 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
             StatusMessage = _statusArgs.Length > 0
                 ? _localization.Format(_statusKey, _statusArgs)
                 : _localization.GetString(_statusKey);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_startupFeedbackKey))
+        {
+            StartupFeedbackMessage = _startupFeedbackArgs.Length > 0
+                ? _localization.Format(_startupFeedbackKey, _startupFeedbackArgs)
+                : _localization.GetString(_startupFeedbackKey);
         }
 
         UpdateSafetyNoteText();
@@ -829,13 +1114,42 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
             return;
         }
 
+        Interlocked.Exchange(ref _pendingLoopState, state);
         if (_dispatcher.CheckAccess())
         {
-            ApplyLoopState(state);
+            DrainPendingLoopState();
+            return;
         }
-        else
+
+        if (Interlocked.CompareExchange(ref _loopStateDrainScheduled, 1, 0) == 0)
         {
-            _dispatcher.BeginInvoke(() => ApplyLoopState(state));
+            _ = _dispatcher.InvokeAsync(DrainPendingLoopState, DispatcherPriority.Background);
+        }
+    }
+
+    private void DrainPendingLoopState()
+    {
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            FanCurveLoopState? next = Interlocked.Exchange(ref _pendingLoopState, null);
+            if (next is not null)
+            {
+                ApplyLoopState(next);
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _loopStateDrainScheduled, 0);
+            if (!_disposed && Volatile.Read(ref _pendingLoopState) is not null &&
+                Interlocked.CompareExchange(ref _loopStateDrainScheduled, 1, 0) == 0)
+            {
+                _ = _dispatcher.InvokeAsync(DrainPendingLoopState, DispatcherPriority.Background);
+            }
         }
     }
 
@@ -1092,6 +1406,17 @@ public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposa
         bool isError = !result.Succeeded && !result.RequiresAdmin;
         bool isWarning = result.RequiresAdmin || result.IsNotSupported;
         SetStatus(result.MessageKey, isError, isWarning, result.MessageArgs);
+    }
+
+    private void SetStartupStatus(string key, bool error, bool warning, params object[] args)
+    {
+        SetStatus(key, error, warning, args);
+        _startupFeedbackKey = key;
+        _startupFeedbackArgs = args;
+        IsStartupFeedbackError = error;
+        IsStartupFeedbackWarning = warning;
+        StartupFeedbackMessage = StatusMessage;
+        HasStartupFeedbackMessage = HasStatusMessage;
     }
 
     private void SetStatus(string key, bool error, bool warning, params object[] args)

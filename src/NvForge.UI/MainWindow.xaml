@@ -9,7 +9,7 @@
                  Width="1240"
                  Height="800"
                  MinWidth="1040"
-                 MinHeight="680"
+                 MinHeight="600"
                  WindowStartupLocation="CenterScreen"
                  ExtendsContentIntoTitleBar="True"
                  WindowBackdropType="Mica">

@@ -150,6 +150,57 @@ public sealed class WindowsShellLauncher : IShellLauncher
         }
     }
 
+    public async Task<bool> LaunchProcessAndWaitForExitAsync(
+        string fileName,
+        IReadOnlyList<string> arguments,
+        string? workingDirectory = null,
+        bool runAsAdmin = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            _logger?.LogWarning(LogCategory, "LaunchProcess aborted: file name is empty.");
+            return false;
+        }
+
+        try
+        {
+            ProcessStartInfo startInfo = BuildProcessStartInfo(
+                fileName,
+                arguments,
+                workingDirectory,
+                runAsAdmin,
+                useShellExecute: runAsAdmin);
+
+            using Process? proc = _processStarter(startInfo);
+            if (proc is not null)
+            {
+                await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return true;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelledWin32)
+        {
+            _logger?.LogWarning(LogCategory, $"Process launch cancelled by user (UAC) for '{fileName}': {ex.Message}");
+            return false;
+        }
+        catch (Win32Exception ex)
+        {
+            _logger?.LogError(LogCategory, $"Failed to launch '{fileName}' (Win32 {ex.NativeErrorCode}): {ex.Message}");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError(LogCategory, $"Failed to launch '{fileName}': {ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
+    }
+
     public bool OpenFolder(string folderPath)
     {
         if (!TryValidateLocalDirectoryPath(folderPath, out string fullPath))

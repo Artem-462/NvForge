@@ -620,7 +620,8 @@
 
                                 <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                     <WrapPanel Margin="0,0,0,3" VerticalAlignment="Center">
-                                        <TextBlock Text="{loc:Loc Bench_Title}" FontSize="16" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="{loc:Loc Bench_Title}" FontSize="16" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                        <ToggleButton x:Name="HelpToggle_AbMetrics" Style="{StaticResource NvHelpToggleStyle}" Margin="0,0,10,0" ToolTip="{loc:Loc Help_ToggleTooltip}" />
                                         <Border CornerRadius="3" Padding="6,2" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
                                             <TextBlock Text="{loc:Loc Bench_CsvOfflineBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource NvStatusInfoBrush}" />
                                         </Border>
@@ -659,6 +660,27 @@
                                        Foreground="{DynamicResource NvStatusOkBrush}"
                                        Margin="0,6,0,0"
                                        Visibility="{Binding CopiedFeedbackVisible, Converter={StaticResource BoolToVis}}" />
+
+                            <Border CornerRadius="5"
+                                    Padding="10,7"
+                                    Margin="0,8,0,0"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                    BorderThickness="2,0,0,0"
+                                    Visibility="{Binding IsChecked, ElementName=HelpToggle_AbMetrics, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{loc:Loc Bench_Help_Metrics}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                            </Border>
+
+                            <Expander IsExpanded="False" Margin="0,10,0,0">
+                                <Expander.Header>
+                                    <TextBlock Text="{loc:Loc Bench_Guide_Title}" FontSize="12.5" FontWeight="SemiBold" />
+                                </Expander.Header>
+                                <StackPanel Margin="0,8,0,0">
+                                    <TextBlock Text="{loc:Loc Bench_Guide_Step1}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <TextBlock Text="{loc:Loc Bench_Guide_Step2}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <TextBlock Text="{loc:Loc Bench_Guide_Step3}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Expander>
 
                             <!-- Slim PresentMon CLI + Capture Config Row -->
                             <Border CornerRadius="6"
@@ -814,7 +836,7 @@
 
                                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center"
                                                     Visibility="{Binding IsCapturing, Converter={StaticResource BoolToVis}}">
-                                            <ui:ProgressRing IsIndeterminate="True" Width="16" Height="16" Margin="0,0,8,0" />
+                                            <ui:ProgressRing IsIndeterminate="{Binding IsCapturing}" Width="16" Height="16" Margin="0,0,8,0" />
                                             <TextBlock Text="{Binding CaptureProgressText}" FontSize="11.5" FontFamily="{StaticResource NvMonoFont}" VerticalAlignment="Center" Margin="0,0,8,0" />
                                             <ui:Button Command="{Binding CancelCaptureCommand}" Appearance="Secondary" Padding="9,3">
                                                 <TextBlock Text="{loc:Loc Bench_StopCaptureButton}" FontSize="11.5" />
@@ -1542,7 +1564,10 @@
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Grid.Column="0">
-                                    <TextBlock Text="{loc:Loc Tuning_Power_Title}" FontSize="15" FontWeight="SemiBold" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc Tuning_Power_Title}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <ToggleButton x:Name="HelpToggle_PowerLimit" Style="{StaticResource NvHelpToggleStyle}" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                    </StackPanel>
                                     <TextBlock Text="{loc:Loc Tuning_Power_Subtitle}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
                                 </StackPanel>
 
@@ -1551,6 +1576,16 @@
                                     <TextBlock Text="{Binding VbiosRangeDisplay}" FontFamily="{StaticResource NvMonoFont}" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
                                 </StackPanel>
                             </Grid>
+
+                            <Border CornerRadius="5"
+                                    Padding="10,7"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                    BorderThickness="2,0,0,0"
+                                    Visibility="{Binding IsChecked, ElementName=HelpToggle_PowerLimit, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{loc:Loc Tuning_Help_PowerLimit}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                            </Border>
 
                             <Border CornerRadius="5"
                                     Padding="10,8"
@@ -1621,7 +1656,10 @@
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{loc:Loc Tuning_Fan_Title}" FontSize="15" FontWeight="SemiBold" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc Tuning_Fan_Title}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <ToggleButton x:Name="HelpToggle_FanCurve" Style="{StaticResource NvHelpToggleStyle}" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                    </StackPanel>
                                     <TextBlock Text="{loc:Loc Tuning_Fan_Subtitle}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
                                 </StackPanel>
 
@@ -1643,6 +1681,16 @@
                                     <TextBlock Text="{Binding FanCurveActionButtonText}" FontWeight="SemiBold" FontSize="12" />
                                 </ui:Button>
                             </Grid>
+
+                            <Border CornerRadius="5"
+                                    Padding="10,7"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                    BorderThickness="2,0,0,0"
+                                    Visibility="{Binding IsChecked, ElementName=HelpToggle_FanCurve, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{loc:Loc Tuning_Help_FanCurve}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                            </Border>
 
                             <Border CornerRadius="5"
                                     Padding="10,8"
@@ -1842,7 +1890,8 @@
                                                                  ToolTip="{Binding TooltipText}"
                                                                  MouseLeftButtonDown="OnCurvePointMouseLeftButtonDown"
                                                                  MouseMove="OnCurvePointMouseMove"
-                                                                 MouseLeftButtonUp="OnCurvePointMouseLeftButtonUp">
+                                                                 MouseLeftButtonUp="OnCurvePointMouseLeftButtonUp"
+                                                                 LostMouseCapture="OnCurvePointLostMouseCapture">
                                                             <Ellipse.Style>
                                                                 <Style TargetType="Ellipse">
                                                                     <Setter Property="Fill" Value="{DynamicResource NvAccentBrush}" />
@@ -1960,6 +2009,129 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                        </StackPanel>
+                    </ui:Card>
+
+                    <!-- Windows Startup Auto-Apply Card -->
+                    <ui:Card Margin="0,0,0,12">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <WrapPanel VerticalAlignment="Center" Margin="0,0,0,2">
+                                        <TextBlock Text="{loc:Loc Tuning_Startup_Title}" FontSize="15" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                        <ToggleButton x:Name="HelpToggle_StartupTuning" Style="{StaticResource NvHelpToggleStyle}" Margin="0,0,10,0" ToolTip="{loc:Loc Help_ToggleTooltip}" />
+                                        <Border CornerRadius="3" Padding="5,1" Margin="0,0,6,0" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                            <TextBlock Text="{loc:Loc Tuning_AdminTag}" FontSize="10" Foreground="{DynamicResource NvStatusWarnBrush}" FontWeight="SemiBold" />
+                                        </Border>
+                                        <Border CornerRadius="3" Padding="5,1" BorderBrush="{DynamicResource NvBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                            <TextBlock Text="{loc:Loc Tuning_Startup_BadgeAutoReset}" FontSize="10" Foreground="{DynamicResource NvStatusOkBrush}" FontWeight="SemiBold" />
+                                        </Border>
+                                    </WrapPanel>
+                                    <TextBlock Text="{loc:Loc Tuning_Startup_Subtitle}" FontSize="12" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="{DynamicResource NvTextMutedBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsStartupEnabled}" Value="True">
+                                                        <Setter Property="Fill" Value="{DynamicResource NvStatusOkBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding HasStartupAutoResetWarning}" Value="True">
+                                                        <Setter Property="Fill" Value="{DynamicResource NvStatusErrorBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding StartupStatusDisplay}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Border CornerRadius="5"
+                                    Padding="10,7"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderBrush="{DynamicResource NvStatusInfoBrush}"
+                                    BorderThickness="2,0,0,0"
+                                    Visibility="{Binding IsChecked, ElementName=HelpToggle_StartupTuning, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{loc:Loc Tuning_Startup_Help}" FontSize="11.5" Foreground="{DynamicResource NvTextMutedBrush}" TextWrapping="Wrap" />
+                            </Border>
+
+                            <Border CornerRadius="6"
+                                    Padding="12,9"
+                                    Margin="0,0,0,10"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderBrush="{DynamicResource NvStatusErrorBrush}"
+                                    BorderThickness="1"
+                                    Visibility="{Binding HasStartupAutoResetWarning, Converter={StaticResource BoolToVis}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ui:SymbolIcon Grid.Column="0" Symbol="Warning24" FontSize="16" Foreground="{DynamicResource NvStatusErrorBrush}" Margin="0,1,8,0" VerticalAlignment="Top" />
+                                    <TextBlock Grid.Column="1" Text="{Binding StartupAutoResetBannerText}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <ui:Button Grid.Column="2" Command="{Binding DismissStartupWarningCommand}" Appearance="Secondary" Padding="10,4" VerticalAlignment="Center">
+                                        <TextBlock Text="{loc:Loc Tuning_Startup_DismissWarning}" FontSize="11.5" />
+                                    </ui:Button>
+                                </Grid>
+                            </Border>
+
+                            <StackPanel Margin="0,0,0,10">
+                                <CheckBox IsChecked="{Binding StartupApplyPowerLimit, Mode=TwoWay}"
+                                          Content="{loc:Loc Tuning_Startup_ApplyPowerCheck}"
+                                          Margin="0,0,0,4" />
+                                <CheckBox IsChecked="{Binding StartupApplyFanCurve, Mode=TwoWay}"
+                                          Content="{loc:Loc Tuning_Startup_ApplyFanCheck}" />
+                            </StackPanel>
+
+                            <WrapPanel>
+                                <ui:Button Command="{Binding EnableStartupAutoApplyCommand}"
+                                           IsEnabled="{Binding CanEnableStartup}"
+                                           Appearance="Primary"
+                                           Padding="14,7"
+                                           Margin="0,0,8,4">
+                                    <TextBlock Text="{Binding EnableStartupButtonText}" FontWeight="SemiBold" FontSize="12" />
+                                </ui:Button>
+                                <ui:Button Command="{Binding DisableStartupAutoApplyCommand}"
+                                           IsEnabled="{Binding CanDisableStartup}"
+                                           Appearance="Secondary"
+                                           Padding="14,7"
+                                           Margin="0,0,0,4">
+                                    <TextBlock Text="{loc:Loc Tuning_Startup_DisableButton}" FontSize="12" />
+                                </ui:Button>
+                            </WrapPanel>
+
+                            <Border CornerRadius="6"
+                                    Padding="10,7"
+                                    Margin="0,8,0,0"
+                                    Background="{DynamicResource NvCardInsetBrush}"
+                                    BorderThickness="1"
+                                    Visibility="{Binding HasStartupFeedbackMessage, Converter={StaticResource BoolToVis}}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource NvStatusOkBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsStartupFeedbackWarning}" Value="True">
+                                                <Setter Property="BorderBrush" Value="{DynamicResource NvStatusWarnBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsStartupFeedbackError}" Value="True">
+                                                <Setter Property="BorderBrush" Value="{DynamicResource NvStatusErrorBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding StartupFeedbackMessage}" FontSize="11.5" FontWeight="Medium" TextWrapping="Wrap" />
+                            </Border>
                         </StackPanel>
                     </ui:Card>
 

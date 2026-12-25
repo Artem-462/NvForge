@@ -25,6 +25,24 @@ public sealed class NativeNvmlClient : INvmlClient
         public uint Memory;
     }
 
+    // Exact 68-byte nvmlPciInfo_t layout (nvml.h).
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NvmlPciInfo
+    {
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+        public byte[] BusIdLegacy;
+        public uint Domain;
+        public uint Bus;
+        public uint Device;
+        public uint PciDeviceId;
+        public uint PciSubSystemId;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[] BusId;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int NvmlDeviceGetPciInfoDelegate(nint device, out NvmlPciInfo pci);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int NvmlInitV2Delegate();
 
@@ -91,6 +109,7 @@ public sealed class NativeNvmlClient : INvmlClient
     private NvmlDeviceSetUIntDelegate? _setPowerManagementLimit;
     private NvmlDeviceSetFanSpeedV2Delegate? _setFanSpeedV2;
     private NvmlDeviceSetUIntDelegate? _setDefaultFanSpeedV2;
+    private NvmlDeviceGetPciInfoDelegate? _getPciInfo;
 
     public NvmlAvailability ProbeAvailability()
     {
@@ -267,6 +286,7 @@ public sealed class NativeNvmlClient : INvmlClient
 
                 uint? slowdownTemp = ReadOptionalIndexedUInt(_getTemperatureThreshold, device, NvmlTemperatureThresholdSlowdown);
                 uint? shutdownTemp = ReadOptionalIndexedUInt(_getTemperatureThreshold, device, NvmlTemperatureThresholdShutdown);
+                string? pciDeviceId = ReadOptionalPciDeviceId(_getPciInfo, device);
 
                 return new NvmlRawTuningCapabilities(
                     Succeeded: true,
@@ -283,7 +303,8 @@ public sealed class NativeNvmlClient : INvmlClient
                     ShutdownTemperatureThresholdC: shutdownTemp,
                     HasSetPowerLimitExport: _setPowerManagementLimit is not null,
                     HasSetFanSpeedExport: _setFanSpeedV2 is not null,
-                    HasSetDefaultFanSpeedExport: _setDefaultFanSpeedV2 is not null);
+                    HasSetDefaultFanSpeedExport: _setDefaultFanSpeedV2 is not null,
+                    PciDeviceId: pciDeviceId);
             }
             catch (Exception ex)
             {
@@ -430,6 +451,7 @@ public sealed class NativeNvmlClient : INvmlClient
 
             if (_libraryHandle != nint.Zero)
             {
+                ResetDelegates();
                 NativeLibrary.Free(_libraryHandle);
                 _libraryHandle = nint.Zero;
             }
@@ -474,6 +496,8 @@ public sealed class NativeNvmlClient : INvmlClient
         _setPowerManagementLimit = ResolveExport<NvmlDeviceSetUIntDelegate>("nvmlDeviceSetPowerManagementLimit");
         _setFanSpeedV2 = ResolveExport<NvmlDeviceSetFanSpeedV2Delegate>("nvmlDeviceSetFanSpeed_v2");
         _setDefaultFanSpeedV2 = ResolveExport<NvmlDeviceSetUIntDelegate>("nvmlDeviceSetDefaultFanSpeed_v2");
+        _getPciInfo = ResolveExport<NvmlDeviceGetPciInfoDelegate>("nvmlDeviceGetPciInfo_v3")
+            ?? ResolveExport<NvmlDeviceGetPciInfoDelegate>("nvmlDeviceGetPciInfo_v2");
 
         if (_init is null || _shutdown is null || _getHandleByIndex is null)
         {
@@ -506,6 +530,7 @@ public sealed class NativeNvmlClient : INvmlClient
 
     private void ReleaseLibraryHandle()
     {
+        ResetDelegates();
         if (_libraryHandle != nint.Zero)
         {
             NativeLibrary.Free(_libraryHandle);
@@ -513,6 +538,55 @@ public sealed class NativeNvmlClient : INvmlClient
         }
 
         _loadedPath = string.Empty;
+    }
+
+    private void ResetDelegates()
+    {
+        // Clear managed delegate wrappers before freeing nvml.dll so no stale code pointer remains reachable.
+        _init = null;
+        _shutdown = null;
+        _getHandleByIndex = null;
+        _getTemperature = null;
+        _getClockInfo = null;
+        _getPowerUsage = null;
+        _getEnforcedPowerLimit = null;
+        _getFanSpeed = null;
+        _getCurrPcieGen = null;
+        _getCurrPcieWidth = null;
+        _getMaxPcieGen = null;
+        _getMaxPcieWidth = null;
+        _getThrottleReasons = null;
+        _getUtilizationRates = null;
+        _getPowerConstraints = null;
+        _getDefaultPowerLimit = null;
+        _getPowerManagementLimit = null;
+        _getNumFans = null;
+        _getFanSpeedV2 = null;
+        _getFanControlPolicyV2 = null;
+        _getTemperatureThreshold = null;
+        _setPowerManagementLimit = null;
+        _setFanSpeedV2 = null;
+        _setDefaultFanSpeedV2 = null;
+        _getPciInfo = null;
+    }
+
+    private static string? ReadOptionalPciDeviceId(NvmlDeviceGetPciInfoDelegate? fn, nint device)
+    {
+        if (fn is null)
+        {
+            return null;
+        }
+
+        if (fn(device, out NvmlPciInfo pci) != NvmlSuccess || pci.PciDeviceId == 0)
+        {
+            return null;
+        }
+
+        uint vendorId = pci.PciDeviceId & 0xFFFFu;
+        uint deviceId = (pci.PciDeviceId >> 16) & 0xFFFFu;
+        return pci.PciSubSystemId != 0
+            ? $"{vendorId:X4}:{deviceId:X4}:{pci.PciSubSystemId:X8}"
+            : $"{vendorId:X4}:{deviceId:X4}";
     }
 
     private static bool TryLoadNvmlLibrary(out nint handle, out string loadedPath)

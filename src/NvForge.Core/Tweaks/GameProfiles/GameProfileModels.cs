@@ -181,7 +181,8 @@ public sealed record NipProfileSettingEntry(
     uint SettingId,
     uint DwordValue,
     byte[]? BinaryValue,
-    NvApiDrsValueType ValueType);
+    NvApiDrsValueType ValueType,
+    string? StringValue = null);
 
 /// <summary>
 /// Represents a single profile block inside an NVIDIA Profile Inspector (.nip) XML document.

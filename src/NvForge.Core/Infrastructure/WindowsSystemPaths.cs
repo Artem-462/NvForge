@@ -11,6 +11,8 @@ internal static class WindowsSystemPaths
     public static string MsiExec => ResolveSystem32Binary("msiexec.exe");
     public static string Sc => ResolveSystem32Binary("sc.exe");
     public static string SchTasks => ResolveSystem32Binary("schtasks.exe");
+    public static string SchtasksExe => SchTasks;
+    public static string WevtUtil => ResolveSystem32Binary("wevtutil.exe");
     public static string MsConfig => ResolveSystem32Binary("msconfig.exe");
 
     public static string Explorer

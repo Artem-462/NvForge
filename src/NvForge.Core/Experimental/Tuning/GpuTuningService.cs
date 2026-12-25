@@ -283,7 +283,54 @@ public sealed class GpuTuningService : IDisposable
             IsPowerControlSupported: powerSupported,
             PowerControlUnsupportedReasonKey: powerReasonKey,
             IsFanControlSupported: fanSupported,
-            FanControlUnsupportedReasonKey: fanReasonKey);
+            FanControlUnsupportedReasonKey: fanReasonKey,
+            PciDeviceId: raw.PciDeviceId);
+    }
+
+    public Task<GpuTuningCapabilities> RefreshCapabilitiesAsync(
+        uint deviceIndex = DefaultDeviceIndex,
+        CancellationToken ct = default) =>
+        Task.Run(() => ReadCapabilities(deviceIndex), ct);
+
+    /// <summary>
+    /// Stops any active curve loop and restores hardware Auto fan control if privileged and engaged.
+    /// Performs zero power limit writes and zero manual fan speed writes.
+    /// </summary>
+    public Task<bool> RestoreHardwareAutoFansSafeAsync(
+        uint deviceIndex = DefaultDeviceIndex,
+        CancellationToken ct = default)
+    {
+        return Task.Run(async () =>
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+
+            if (!_privilegeChecker.IsAdministrator())
+            {
+                return false;
+            }
+
+            GpuTuningCapabilities caps = ReadCapabilities(deviceIndex);
+            bool devManualEngaged;
+            lock (_stateSync)
+            {
+                devManualEngaged = _deviceStates.TryGetValue(deviceIndex, out DeviceTuningState? s) && s.ManualFanEngaged;
+            }
+
+            bool isManualInHardware = caps.CapabilitiesSucceeded && caps.FanControlPolicy == NvmlFanControlPolicy.Manual;
+            if (!devManualEngaged && !isManualInHardware && CurrentLoopState.IsRunning == false)
+            {
+                return true;
+            }
+
+            return await StopFanCurveLoopOnlyAsync(
+                restoreAuto: devManualEngaged || isManualInHardware,
+                deviceIndex,
+                forceRestoreIfManual: isManualInHardware,
+                knownFanCount: caps.FanCount).ConfigureAwait(false);
+        }, ct);
     }
 
     public Task<TuningActionResult> ApplyPowerLimitAsync(
@@ -292,25 +339,34 @@ public sealed class GpuTuningService : IDisposable
         uint deviceIndex = DefaultDeviceIndex,
         CancellationToken ct = default)
     {
+        return Task.Run(() => ApplyPowerLimitCore(targetWatts, isDryRun, deviceIndex, ct), ct);
+    }
+
+    private TuningActionResult ApplyPowerLimitCore(
+        double targetWatts,
+        bool isDryRun,
+        uint deviceIndex,
+        CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
 
         if (_disposed)
         {
-            return Task.FromResult(new TuningActionResult(
-                false, isDryRun, false, false, "Tuning_ErrorDisposed", [], "Service disposed."));
+            return new TuningActionResult(
+                false, isDryRun, false, false, "Tuning_ErrorDisposed", [], "Service disposed.");
         }
 
         GpuTuningCapabilities caps = ReadCapabilities(deviceIndex);
         if (!caps.IsNvmlAvailable || !caps.CapabilitiesSucceeded)
         {
-            return Task.FromResult(new TuningActionResult(
-                false, isDryRun, false, true, "Tuning_ErrorNvmlUnavailable", [], caps.StatusMessage));
+            return new TuningActionResult(
+                false, isDryRun, false, true, "Tuning_ErrorNvmlUnavailable", [], caps.StatusMessage);
         }
 
         if (!caps.IsPowerControlSupported)
         {
-            return Task.FromResult(new TuningActionResult(
-                false, isDryRun, false, true, caps.PowerControlUnsupportedReasonKey, [], "Power limit control unsupported."));
+            return new TuningActionResult(
+                false, isDryRun, false, true, caps.PowerControlUnsupportedReasonKey, [], "Power limit control unsupported.");
         }
 
         if (!FanCurveSafetyPolicy.TryClampPowerLimitMilliwatts(
@@ -319,8 +375,8 @@ public sealed class GpuTuningService : IDisposable
                 caps.MaxPowerLimitMilliwatts,
                 out uint clampedMw))
         {
-            return Task.FromResult(new TuningActionResult(
-                false, isDryRun, false, true, "Tuning_PowerUnsupported_NoRange", [], "Invalid VBIOS power range."));
+            return new TuningActionResult(
+                false, isDryRun, false, true, "Tuning_PowerUnsupported_NoRange", [], "Invalid VBIOS power range.");
         }
 
         double clampedWatts = clampedMw / 1000.0;
@@ -334,15 +390,15 @@ public sealed class GpuTuningService : IDisposable
                 "Tuning.Power",
                 $"[DRY-RUN] Verified power limit {clampedDisplay} W ({clampedMw} mW) on GPU {deviceIndex} within VBIOS range [{minDisp} W, {maxDisp} W]. No NVML write performed.");
 
-            return Task.FromResult(new TuningActionResult(
-                true, true, false, false, "Tuning_Status_PowerDryRun", [clampedDisplay], $"{clampedMw} mW"));
+            return new TuningActionResult(
+                true, true, false, false, "Tuning_Status_PowerDryRun", [clampedDisplay], $"{clampedMw} mW");
         }
 
         if (!_privilegeChecker.IsAdministrator())
         {
             _logger.LogWarning("Tuning.Power", "Blocked Live power limit change because NvForge is not running as Administrator.");
-            return Task.FromResult(new TuningActionResult(
-                false, false, true, false, "Tuning_ErrorAdminRequired", [], "Administrator privileges required."));
+            return new TuningActionResult(
+                false, false, true, false, "Tuning_ErrorAdminRequired", [], "Administrator privileges required.");
         }
 
         lock (_stateSync)
@@ -357,33 +413,43 @@ public sealed class GpuTuningService : IDisposable
             if (write.IsNoPermission)
             {
                 _logger.LogWarning("Tuning.Power", $"Power limit change denied by driver on GPU {deviceIndex}: {write.ErrorMessage}");
-                return Task.FromResult(new TuningActionResult(
-                    false, false, true, false, "Tuning_ErrorAdminRequired", [], write.ErrorMessage));
+                return new TuningActionResult(
+                    false, false, true, false, "Tuning_ErrorAdminRequired", [], write.ErrorMessage);
             }
 
             if (write.IsNotSupported)
             {
                 _logger.LogWarning("Tuning.Power", $"Power limit control not supported by GPU {deviceIndex}/driver: {write.ErrorMessage}");
-                return Task.FromResult(new TuningActionResult(
-                    false, false, false, true, "Tuning_PowerUnsupported_Driver", [], write.ErrorMessage));
+                return new TuningActionResult(
+                    false, false, false, true, "Tuning_PowerUnsupported_Driver", [], write.ErrorMessage);
             }
 
             _logger.LogError("Tuning.Power", $"Failed to set power limit on GPU {deviceIndex} to {clampedDisplay} W: {write.ErrorMessage}");
-            return Task.FromResult(new TuningActionResult(
-                false, false, false, false, "Tuning_Status_PowerFailed", [write.ErrorMessage], write.ErrorMessage));
+            return new TuningActionResult(
+                false, false, false, false, "Tuning_Status_PowerFailed", [write.ErrorMessage], write.ErrorMessage);
         }
 
         _logger.LogInfo("Tuning.Power", $"Applied session power limit {clampedDisplay} W ({clampedMw} mW) on GPU {deviceIndex}.");
-        return Task.FromResult(new TuningActionResult(
-            true, false, false, false, "Tuning_Status_PowerApplied", [clampedDisplay], $"{clampedMw} mW"));
+        return new TuningActionResult(
+            true, false, false, false, "Tuning_Status_PowerApplied", [clampedDisplay], $"{clampedMw} mW");
     }
 
-    public async Task<TuningActionResult> StartFanCurveAsync(
+    public Task<TuningActionResult> StartFanCurveAsync(
         IReadOnlyList<FanCurvePoint> points,
         int hysteresisC,
         bool isDryRun,
         uint deviceIndex = DefaultDeviceIndex,
         CancellationToken ct = default)
+    {
+        return Task.Run(() => StartFanCurveCoreAsync(points, hysteresisC, isDryRun, deviceIndex, ct), ct);
+    }
+
+    private async Task<TuningActionResult> StartFanCurveCoreAsync(
+        IReadOnlyList<FanCurvePoint> points,
+        int hysteresisC,
+        bool isDryRun,
+        uint deviceIndex,
+        CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -527,7 +593,7 @@ public sealed class GpuTuningService : IDisposable
                 !token.IsCancellationRequested &&
                 ReferenceEquals(_loopCts, cts))
             {
-                _loopTask = Task.Run(() => RunLoopAsync(cts, token));
+                _loopTask = Task.Run(() => RunLoopAsync(cts, token), token);
                 launchedLoop = true;
             }
         }
@@ -569,9 +635,16 @@ public sealed class GpuTuningService : IDisposable
         }
     }
 
-    public async Task<TuningActionResult> StopFanCurveAsync(
+    public Task<TuningActionResult> StopFanCurveAsync(
         uint deviceIndex = DefaultDeviceIndex,
         CancellationToken ct = default)
+    {
+        return Task.Run(() => StopFanCurveCoreAsync(deviceIndex, ct), ct);
+    }
+
+    private async Task<TuningActionResult> StopFanCurveCoreAsync(
+        uint deviceIndex,
+        CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -608,10 +681,18 @@ public sealed class GpuTuningService : IDisposable
             true, false, false, false, "Tuning_Status_FanStoppedAuto", [], string.Empty);
     }
 
-    public async Task<TuningActionResult> RestoreDefaultsAsync(
+    public Task<TuningActionResult> RestoreDefaultsAsync(
         bool isDryRun,
         uint deviceIndex = DefaultDeviceIndex,
         CancellationToken ct = default)
+    {
+        return Task.Run(() => RestoreDefaultsCoreAsync(isDryRun, deviceIndex, ct), ct);
+    }
+
+    private async Task<TuningActionResult> RestoreDefaultsCoreAsync(
+        bool isDryRun,
+        uint deviceIndex,
+        CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -1448,7 +1529,7 @@ public sealed class GpuTuningService : IDisposable
             }
 
             var payload = new ManualFanLockPayload(activeDevices, _timeProvider.GetUtcNow().UtcDateTime, Environment.ProcessId);
-            File.WriteAllText(_lockFilePath, JsonSerializer.Serialize(payload));
+            WindowsFileSystemOperator.WriteTextAtomically(_lockFilePath, JsonSerializer.Serialize(payload));
         }
         catch (Exception ex)
         {

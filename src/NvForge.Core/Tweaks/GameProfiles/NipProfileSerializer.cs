@@ -17,7 +17,10 @@ public static class NipProfileSerializer
     public const int MaxSettingsPerProfile = 4096;
     public const int MaxExecutablesPerProfile = 256;
     public const int MaxBinarySettingBytes = 4096;
+    public const int MaxStringSettingChars = 2048;
     public const int MaxProfileNameLength = 256;
+
+    private static readonly char[] PathSeparators = ['\\', '/'];
 
     public static string Serialize(NipProfileDocument profile)
     {
@@ -67,11 +70,16 @@ public static class NipProfileSerializer
 
                     if (setting.ValueType == NvApiDrsValueType.Binary)
                     {
-                        string base64 = setting.BinaryValue is { Length: > 0 }
-                            ? Convert.ToBase64String(setting.BinaryValue)
+                        string hex = setting.BinaryValue is { Length: > 0 }
+                            ? Convert.ToHexString(setting.BinaryValue)
                             : string.Empty;
-                        writer.WriteElementString("SettingValue", base64);
+                        writer.WriteElementString("SettingValue", hex);
                         writer.WriteElementString("ValueType", "Binary");
+                    }
+                    else if (setting.ValueType == NvApiDrsValueType.UnicodeString)
+                    {
+                        writer.WriteElementString("SettingValue", setting.StringValue ?? string.Empty);
+                        writer.WriteElementString("ValueType", "String");
                     }
                     else
                     {
@@ -208,11 +216,7 @@ public static class NipProfileSerializer
                 }
             }
 
-            if (executables.Count == 0)
-            {
-                return new NipParseResult(false, Array.Empty<NipProfileDocument>(), $"Profile '{profileName}' must declare at least one valid .exe in <Executeables>.");
-            }
-
+            // Empty <Executeables /> is valid in NVIDIA Profile Inspector for the Global Base Profile.
             var parsedSettings = new List<NipProfileSettingEntry>();
             XElement? settingsContainer = profileEl.Element("Settings");
             if (settingsContainer is not null)
@@ -242,6 +246,15 @@ public static class NipProfileSerializer
                         }
 
                         parsedSettings.Add(new NipProfileSettingEntry(nameInfo, settingId, 0, binaryBytes, NvApiDrsValueType.Binary));
+                    }
+                    else if (string.Equals(typeText, "String", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (valueText.Length > MaxStringSettingChars || ContainsControlCharacters(valueText))
+                        {
+                            return new NipParseResult(false, Array.Empty<NipProfileDocument>(), $"Profile '{profileName}' contains an invalid String SettingValue for 0x{settingId:X8}.");
+                        }
+
+                        parsedSettings.Add(new NipProfileSettingEntry(nameInfo, settingId, 0, null, NvApiDrsValueType.UnicodeString, valueText));
                     }
                     else if (string.IsNullOrEmpty(typeText) || string.Equals(typeText, "Dword", StringComparison.OrdinalIgnoreCase))
                     {
@@ -290,7 +303,7 @@ public static class NipProfileSerializer
             return false;
         }
 
-        string[] segments = rawExe.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+        string[] segments = rawExe.Split(PathSeparators, StringSplitOptions.RemoveEmptyEntries);
         if (segments.Any(s => s == ".."))
         {
             errorMessage = "Contains path traversal segment ('..').";
@@ -340,15 +353,31 @@ public static class NipProfileSerializer
 
         if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
         {
-            if (ulong.TryParse(text[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong qword))
+            string hexBody = text[2..];
+            if (hexBody.Length <= 16 &&
+                ulong.TryParse(hexBody, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong qword))
             {
                 bytes = BitConverter.GetBytes(qword);
+                return true;
+            }
+
+            if (TryDecodeHexBytes(hexBody, out byte[] prefixedBytes))
+            {
+                bytes = prefixedBytes;
                 return true;
             }
 
             return false;
         }
 
+        // Parse uppercase/lowercase hex first to match NVIDIA Profile Inspector's native .nip format.
+        if (TryDecodeHexBytes(text, out byte[] hexBytes))
+        {
+            bytes = hexBytes;
+            return true;
+        }
+
+        // Legacy fallback for Base64-encoded binary values from earlier NvForge exports.
         try
         {
             byte[] decoded = Convert.FromBase64String(text);
@@ -364,6 +393,28 @@ public static class NipProfileSerializer
         {
             return false;
         }
+    }
+
+    private static bool TryDecodeHexBytes(string candidate, out byte[] bytes)
+    {
+        bytes = [];
+        if (candidate.Length == 0 ||
+            (candidate.Length % 2) != 0 ||
+            candidate.Length > MaxBinarySettingBytes * 2)
+        {
+            return false;
+        }
+
+        foreach (char c in candidate)
+        {
+            if (!Uri.IsHexDigit(c))
+            {
+                return false;
+            }
+        }
+
+        bytes = Convert.FromHexString(candidate);
+        return true;
     }
 
     private static bool ContainsControlCharacters(string value)

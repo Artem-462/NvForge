@@ -26,7 +26,8 @@ public enum NvApiDrsSettingLocation
 public enum NvApiDrsValueType
 {
     Dword = 0,
-    Binary = 1
+    Binary = 1,
+    UnicodeString = 2
 }
 
 /// <summary>
@@ -50,7 +51,8 @@ public sealed record NvApiDrsProfileSettingValue(
     bool IsPredefined,
     uint DwordValue,
     byte[]? BinaryValue,
-    string SettingName)
+    string SettingName,
+    string? StringValue = null)
 {
     public bool IsDefinedInCurrentProfile => Location == NvApiDrsSettingLocation.CurrentProfile;
     public bool IsUserOverride => IsDefinedInCurrentProfile && !IsPredefined;
@@ -89,7 +91,8 @@ public sealed record NvApiDrsProfileWriteRequest(
     bool CreateProfileIfMissing,
     IReadOnlyDictionary<uint, uint> DwordSettingsToSet,
     IReadOnlyDictionary<uint, byte[]> BinarySettingsToSet,
-    IReadOnlyCollection<uint> SettingsToDelete);
+    IReadOnlyCollection<uint> SettingsToDelete,
+    IReadOnlyDictionary<uint, string>? StringSettingsToSet = null);
 
 /// <summary>
 /// Result of mutating NVAPI DRS settings.
@@ -106,12 +109,21 @@ public interface INvApiDrsClient
 {
     NvApiDrsAvailability ProbeAvailability();
 
+    bool IsSettingIdSupported(uint settingId) => true;
+
     IReadOnlyDictionary<uint, NvApiDrsSettingReadResult> ReadBaseProfileDwordSettings(
         IReadOnlyCollection<uint> settingIds);
 
     NvApiDrsOperationResult WriteBaseProfileDwordSettings(
         IReadOnlyDictionary<uint, uint> settingsToSet,
         IReadOnlyCollection<uint> settingsToRestoreDefault);
+
+    NvApiDrsOperationResult WriteBaseProfileSettings(
+        IReadOnlyDictionary<uint, uint> dwordSettingsToSet,
+        IReadOnlyDictionary<uint, byte[]> binarySettingsToSet,
+        IReadOnlyDictionary<uint, string> stringSettingsToSet,
+        IReadOnlyCollection<uint> settingsToRestoreDefault) =>
+        WriteBaseProfileDwordSettings(dwordSettingsToSet, settingsToRestoreDefault);
 
     NvApiDrsProfileSnapshot ReadProfileByApplication(
         string executableName,

@@ -67,29 +67,57 @@ public sealed partial class NvPurgeService
         _bitLockerFallbackProbe = bitLockerFallbackProbe ?? ProbeBitLockerViaWmiSafe;
     }
 
-    public async Task<NvPurgePlan> ScanPurgePlanAsync(CancellationToken cancellationToken = default)
+    public Task<NvPurgePlan> ScanPurgePlanAsync(CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() => ScanPurgePlanCoreAsync(cancellationToken), cancellationToken);
+    }
+
+    private async Task<NvPurgePlan> ScanPurgePlanCoreAsync(CancellationToken cancellationToken)
     {
         _logger.LogInfo("NvPurge", "Scanning NVIDIA driver footprint in read-only mode...");
 
         WindowsBootMode bootMode = _bootModeProvider.GetBootMode();
         bool isAdmin = _privilegeChecker.IsAdministrator();
 
-        IReadOnlyList<PnpDriverPackageInfo> wmiDrivers = Array.Empty<PnpDriverPackageInfo>();
-        try
+        Task<IReadOnlyList<PnpDriverPackageInfo>> wmiDriversTask = Task.Run(async () =>
         {
-            wmiDrivers = await _pnpDriverEnumerator.EnumerateSignedDriversAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning("NvPurge", $"WMI signed driver query failed ({ex.GetType().Name}); falling back to pnputil /enum-drivers: {ex.Message}");
-        }
+            try
+            {
+                return await _pnpDriverEnumerator.EnumerateSignedDriversAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("NvPurge", $"WMI signed driver query failed ({ex.GetType().Name}); falling back to pnputil /enum-drivers: {ex.Message}");
+                return (IReadOnlyList<PnpDriverPackageInfo>)Array.Empty<PnpDriverPackageInfo>();
+            }
+        }, cancellationToken);
 
-        IReadOnlyList<PnpDriverPackageInfo> driverStorePackages =
-            await EnumerateDriverStorePackagesAsync(cancellationToken).ConfigureAwait(false);
+        Task<IReadOnlyList<PnpDriverPackageInfo>> driverStoreTask = EnumerateDriverStorePackagesAsync(cancellationToken);
+        Task<IReadOnlyList<ScheduledTaskEntry>> tasksTask = _scheduledTaskOperator.EnumerateTasksAsync(cancellationToken);
+        Task<List<PurgeServiceItem>> servicesTask = Task.Run(() =>
+        {
+            var found = new List<PurgeServiceItem>();
+            foreach (string serviceName in NvPurgeSafetyPolicy.AllowedServices)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                WindowsServiceInfo? svc = _serviceOperator.GetService(serviceName);
+                if (svc is not null && NvPurgeSafetyPolicy.IsAllowedService(svc.ServiceName))
+                {
+                    found.Add(new PurgeServiceItem(svc.ServiceName, svc.DisplayName, svc.State, svc.StartMode));
+                }
+            }
+
+            return found;
+        }, cancellationToken);
+
+        await Task.WhenAll(wmiDriversTask, driverStoreTask, tasksTask, servicesTask).ConfigureAwait(false);
+
+        IReadOnlyList<PnpDriverPackageInfo> wmiDrivers = await wmiDriversTask.ConfigureAwait(false);
+        IReadOnlyList<PnpDriverPackageInfo> driverStorePackages = await driverStoreTask.ConfigureAwait(false);
 
         var drivers = new List<PurgeDriverPackageItem>();
         var seenInfNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -115,19 +143,8 @@ public sealed partial class NvPurgeService
             }
         }
 
-        var services = new List<PurgeServiceItem>();
-        foreach (string serviceName in NvPurgeSafetyPolicy.AllowedServices)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            WindowsServiceInfo? svc = _serviceOperator.GetService(serviceName);
-            if (svc is not null && NvPurgeSafetyPolicy.IsAllowedService(svc.ServiceName))
-            {
-                services.Add(new PurgeServiceItem(svc.ServiceName, svc.DisplayName, svc.State, svc.StartMode));
-            }
-        }
-
-        IReadOnlyList<ScheduledTaskEntry> allTasks =
-            await _scheduledTaskOperator.EnumerateTasksAsync(cancellationToken).ConfigureAwait(false);
+        List<PurgeServiceItem> services = await servicesTask.ConfigureAwait(false);
+        IReadOnlyList<ScheduledTaskEntry> allTasks = await tasksTask.ConfigureAwait(false);
 
         var tasks = new List<PurgeScheduledTaskItem>();
         var seenTasks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -194,7 +211,12 @@ public sealed partial class NvPurgeService
             registryRoots);
     }
 
-    public async Task<BitLockerStatusInfo> CheckSystemDriveBitLockerStatusAsync(CancellationToken cancellationToken = default)
+    public Task<BitLockerStatusInfo> CheckSystemDriveBitLockerStatusAsync(CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() => CheckSystemDriveBitLockerStatusCoreAsync(cancellationToken), cancellationToken);
+    }
+
+    private async Task<BitLockerStatusInfo> CheckSystemDriveBitLockerStatusCoreAsync(CancellationToken cancellationToken)
     {
         string driveLetter = ResolveSystemDriveLetter(_env.SystemDriveRoot);
 
@@ -318,6 +340,13 @@ public sealed partial class NvPurgeService
         bool isDryRun,
         CancellationToken cancellationToken = default)
     {
+        return Task.Run(() => RestoreWindowsUpdateDriverPolicyCore(isDryRun, cancellationToken), cancellationToken);
+    }
+
+    private bool RestoreWindowsUpdateDriverPolicyCore(
+        bool isDryRun,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
 
         WindowsUpdateDriverPolicyStatus status = GetWindowsUpdateDriverPolicyStatus();
@@ -332,13 +361,13 @@ public sealed partial class NvPurgeService
                 : "set SearchOrderConfig=1 (Windows default)";
 
             _logger.LogInfo("NvPurge", $@"[DRY-RUN] Would {targetDesc} under HKLM\{DriverSearchingRegistryPath}.");
-            return Task.FromResult(true);
+            return true;
         }
 
         if (!_privilegeChecker.IsAdministrator())
         {
             _logger.LogError("NvPurge", "Administrator privileges are required to restore Windows Update driver policy.");
-            return Task.FromResult(false);
+            return false;
         }
 
         try
@@ -372,19 +401,27 @@ public sealed partial class NvPurgeService
                 _fileSystem.WriteAllText(status.BackupFilePath, JsonSerializer.Serialize(updated, JsonOptions));
             }
 
-            return Task.FromResult(true);
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogError("NvPurge", $"Failed to restore Windows Update driver policy: {ex.Message}");
-            return Task.FromResult(false);
+            return false;
         }
     }
 
-    public async Task<bool> ConfigureSafeModeBootAsync(
+    public Task<bool> ConfigureSafeModeBootAsync(
         bool enableSafeMode,
         bool isDryRun,
         CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() => ConfigureSafeModeBootCoreAsync(enableSafeMode, isDryRun, cancellationToken), cancellationToken);
+    }
+
+    private async Task<bool> ConfigureSafeModeBootCoreAsync(
+        bool enableSafeMode,
+        bool isDryRun,
+        CancellationToken cancellationToken)
     {
         if (enableSafeMode)
         {
@@ -433,7 +470,7 @@ public sealed partial class NvPurgeService
         return false;
     }
 
-    public async Task<NvPurgeExecutionResult> ExecutePurgeAsync(
+    public Task<NvPurgeExecutionResult> ExecutePurgeAsync(
         NvPurgePlan plan,
         NvPurgeExecutionOptions options,
         IProgress<PurgeStepProgress>? progress = null,
@@ -441,7 +478,15 @@ public sealed partial class NvPurgeService
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(options);
+        return Task.Run(() => ExecutePurgeCoreAsync(plan, options, progress, cancellationToken), cancellationToken);
+    }
 
+    private async Task<NvPurgeExecutionResult> ExecutePurgeCoreAsync(
+        NvPurgePlan plan,
+        NvPurgeExecutionOptions options,
+        IProgress<PurgeStepProgress>? progress,
+        CancellationToken cancellationToken)
+    {
         const int totalSteps = 7;
 
         if (!options.IsDryRun)

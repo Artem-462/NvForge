@@ -45,11 +45,15 @@ public static partial class GpuArchitectureClassifier
 
     private static GpuArchitecture ClassifyByPciDeviceId(uint deviceId) => deviceId switch
     {
-        // Blackwell (RTX 50-series / B-series)
+        // Blackwell (RTX 50-series / GB100-GB202 / B100 / B200)
+        >= 0x2900 and <= 0x29FF => GpuArchitecture.Blackwell,
         >= 0x2B00 and <= 0x2FFF => GpuArchitecture.Blackwell,
 
         // Ada Lovelace (RTX 40-series / L-series / RTX Ada Workstation)
         >= 0x2680 and <= 0x28FF => GpuArchitecture.AdaLovelace,
+
+        // Hopper (H100 / H200 / GH100)
+        >= 0x2300 and <= 0x237F => GpuArchitecture.Hopper,
 
         // Ampere (RTX 30-series / RTX A-series / A100)
         >= 0x2200 and <= 0x25FF => GpuArchitecture.Ampere,
@@ -85,6 +89,11 @@ public static partial class GpuArchitectureClassifier
             return GpuArchitecture.Unknown;
         }
 
+        // Check Workstation / Quadro / Data Center rules before consumer GeForce RTX patterns
+        // so models like "RTX 5000 Ada Generation" and "Quadro RTX 5000" are never misclassified as RTX 50-series.
+        if (WorkstationAdaNameRegex().IsMatch(modelName)) return GpuArchitecture.AdaLovelace;
+        if (QuadroRtxNameRegex().IsMatch(modelName)) return GpuArchitecture.Turing;
+        if (HopperNameRegex().IsMatch(modelName)) return GpuArchitecture.Hopper;
         if (BlackwellNameRegex().IsMatch(modelName)) return GpuArchitecture.Blackwell;
         if (AdaNameRegex().IsMatch(modelName)) return GpuArchitecture.AdaLovelace;
         if (AmpereNameRegex().IsMatch(modelName)) return GpuArchitecture.Ampere;
@@ -97,16 +106,25 @@ public static partial class GpuArchitectureClassifier
         return GpuArchitecture.Unknown;
     }
 
-    [GeneratedRegex(@"\b(RTX\s*50\d{2}|Blackwell|B[12]00)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(Ada\s+Generation|RTX\s+\d{3,4}\s+Ada|L40S?|L4)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex WorkstationAdaNameRegex();
+
+    [GeneratedRegex(@"\bQuadro\s+RTX\s+\d{3,4}\b", RegexOptions.IgnoreCase)]
+    private static partial Regex QuadroRtxNameRegex();
+
+    [GeneratedRegex(@"\b(H100|H200|H800|GH100|GH200|Hopper)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex HopperNameRegex();
+
+    [GeneratedRegex(@"\b(RTX\s*50\d{2}|RTX\s+PRO\s+\d{3,4}\s+Blackwell|Blackwell|GB[123]00|B[123]00)\b", RegexOptions.IgnoreCase)]
     private static partial Regex BlackwellNameRegex();
 
-    [GeneratedRegex(@"\b(RTX\s*40\d{2}|Ada\s+Generation|RTX\s+\d{3,4}\s+Ada|L40S?|L4)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(RTX\s*40\d{2})\b", RegexOptions.IgnoreCase)]
     private static partial Regex AdaNameRegex();
 
     [GeneratedRegex(@"\b(RTX\s*30\d{2}|RTX\s+A\d{3,4}|A(100|40|30|16|10|2))\b", RegexOptions.IgnoreCase)]
     private static partial Regex AmpereNameRegex();
 
-    [GeneratedRegex(@"\b(RTX\s*20\d{2}|GTX\s*16\d{2}|Quadro\s+RTX\s+\d{4}|TITAN\s+RTX|T(400|600|1000|2000))\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(RTX\s*20\d{2}|GTX\s*16\d{2}|TITAN\s+RTX|T(400|600|1000|2000))\b", RegexOptions.IgnoreCase)]
     private static partial Regex TuringNameRegex();
 
     [GeneratedRegex(@"\b(TITAN\s+V|GV100|Tesla\s+V100)\b", RegexOptions.IgnoreCase)]

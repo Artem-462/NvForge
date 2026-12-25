@@ -53,7 +53,8 @@ public sealed record GpuTuningCapabilities(
     bool IsPowerControlSupported,
     string PowerControlUnsupportedReasonKey,
     bool IsFanControlSupported,
-    string FanControlUnsupportedReasonKey);
+    string FanControlUnsupportedReasonKey,
+    string? PciDeviceId = null);
 
 /// <summary>
 /// Result of validating and normalizing a user-supplied fan curve.

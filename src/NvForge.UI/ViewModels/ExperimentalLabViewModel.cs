@@ -60,6 +60,8 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
     private readonly TelemetryHistoryBuffer _powerHistory = new(SparklineCapacity);
 
     private NvmlTelemetrySnapshot? _lastSnapshot;
+    private ulong? _lastThrottleBitmask;
+    private bool _lastThrottleNvmlAvailable;
     private double _chartWidth = 360.0;
     private double _chartHeight = 96.0;
     private bool _isViewActive;
@@ -186,6 +188,7 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         BenchmarkVerifier.IsDryRunMode = IsDryRunMode;
         PowerFanControl.IsDryRunMode = IsDryRunMode;
         PowerFanControl.PropertyChanged += OnPowerFanControlPropertyChanged;
+        _historyWindowDisplay = _localization.Format("Lab_Sparkline_WindowFormat", 0, SparklineCapacity);
 
         Dispatcher targetDispatcher = dispatcher ?? Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
         _pollTimer = new DispatcherTimer(DispatcherPriority.Background, targetDispatcher)
@@ -305,6 +308,11 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         else if (_pollTimer.IsEnabled)
         {
             _pollTimer.Stop();
+        }
+
+        if (!_disposed && _isViewActive && ActiveTab == ExperimentalLabTab.AbTweakVerifier)
+        {
+            _ = BenchmarkVerifier.InitializePresentMonDetectionAsync();
         }
 
         PowerFanControl.SetTabVisible(!_disposed && _isViewActive && ActiveTab == ExperimentalLabTab.PowerAndFan);
@@ -467,10 +475,17 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         PcieMaxLinkDisplay = snapshot.PcieLink.MaxLinkDisplay;
         PcieHealthStatus = snapshot.PcieLink.Status;
 
-        ThrottlePills.Clear();
-        foreach (ThrottleReasonPill pill in snapshot.ThrottlePills)
+        if (!_lastThrottleBitmask.HasValue ||
+            _lastThrottleBitmask.Value != snapshot.RawThrottleBitmask ||
+            _lastThrottleNvmlAvailable != snapshot.IsNvmlAvailable)
         {
-            ThrottlePills.Add(new ThrottlePillDisplayItem(pill.Code, pill.LocalizationKey, pill.Severity, _localization));
+            _lastThrottleBitmask = snapshot.RawThrottleBitmask;
+            _lastThrottleNvmlAvailable = snapshot.IsNvmlAvailable;
+            ThrottlePills.Clear();
+            foreach (ThrottleReasonPill pill in snapshot.ThrottlePills)
+            {
+                ThrottlePills.Add(new ThrottlePillDisplayItem(pill.Code, pill.LocalizationKey, pill.Severity, _localization));
+            }
         }
 
         if (snapshot.SampleSucceeded)
@@ -505,12 +520,15 @@ public sealed partial class ExperimentalLabViewModel : ObservableObject, IDispos
         HasPowerHistory = _powerHistory.Count > 0;
 
         int maxSamples = Math.Max(_tempHistory.Count, _powerHistory.Count);
-        HistoryWindowDisplay = $"{maxSamples} / {SparklineCapacity}s";
+        HistoryWindowDisplay = _localization.Format("Lab_Sparkline_WindowFormat", maxSamples, SparklineCapacity);
         UpdateSparklineLabels();
     }
 
     private void UpdateSparklineLabels()
     {
+        int maxSamples = Math.Max(_tempHistory.Count, _powerHistory.Count);
+        HistoryWindowDisplay = _localization.Format("Lab_Sparkline_WindowFormat", maxSamples, SparklineCapacity);
+
         string minLabel = _localization.GetString("Lab_Sparkline_Min");
         string maxLabel = _localization.GetString("Lab_Sparkline_Max");
 

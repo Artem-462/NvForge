@@ -72,22 +72,24 @@ public sealed class SafeTweaksService
     {
         _logger.LogInfo("SafeTweaks", "Scanning system tweaks and NVAPI global driver profile (read-only)...");
 
-        MsiModeTweakState msi = await _msiTweak.InspectAsync(cancellationToken).ConfigureAwait(false);
+        Task<MsiModeTweakState> msiTask = _msiTweak.InspectAsync(cancellationToken);
+        Task<TelemetryTweakState> telemetryTask = _telemetryTweak.InspectAsync(cancellationToken);
+        Task<DriverProfileState> driverProfileTask = Task.Run(() => _driverProfileTweak.Inspect(), cancellationToken);
         MpoTweakState mpo = _mpoTweak.Inspect();
         HagsTweakState hags = _hagsTweak.Inspect();
-        TelemetryTweakState telemetry = await _telemetryTweak.InspectAsync(cancellationToken).ConfigureAwait(false);
-        DriverProfileState driverProfile = _driverProfileTweak.Inspect();
+
+        await Task.WhenAll(msiTask, telemetryTask, driverProfileTask).ConfigureAwait(false);
 
         return new SafeTweaksSystemState(
             DateTime.UtcNow,
             _privilegeChecker.IsAdministrator(),
             _snapshotService.HasBaseline(),
             _snapshotService.BaselineFilePath,
-            msi,
+            await msiTask.ConfigureAwait(false),
             mpo,
             hags,
-            telemetry,
-            driverProfile);
+            await telemetryTask.ConfigureAwait(false),
+            await driverProfileTask.ConfigureAwait(false));
     }
 
     private async Task<SafeTweaksApplyResult> ApplyInternalAsync(
@@ -137,6 +139,7 @@ public sealed class SafeTweaksService
         int rejected = 0;
         int errors = 0;
         bool rebootRecommended = false;
+        var failures = new List<TweakFailureDetail>();
 
         try
         {
@@ -151,7 +154,20 @@ public sealed class SafeTweaksService
             {
                 rebootRecommended = true;
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            errors++;
+            failures.Add(new TweakFailureDetail("Tweaks_Msi_Title", ex.Message));
+            _logger.LogError("SafeTweaks", $"MSI Mode tweak failed: {ex.Message}");
+        }
 
+        try
+        {
             if (_mpoTweak.Apply(desired.DisableMpo, isDryRun))
             {
                 applied++;
@@ -160,7 +176,20 @@ public sealed class SafeTweaksService
                     rebootRecommended = true;
                 }
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            errors++;
+            failures.Add(new TweakFailureDetail("Tweaks_Mpo_Title", ex.Message));
+            _logger.LogError("SafeTweaks", $"MPO tweak failed: {ex.Message}");
+        }
 
+        try
+        {
             if (_hagsTweak.Apply(desired.EnableHags, isDryRun))
             {
                 applied++;
@@ -169,13 +198,39 @@ public sealed class SafeTweaksService
                     rebootRecommended = true;
                 }
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            errors++;
+            failures.Add(new TweakFailureDetail("Tweaks_Hags_Title", ex.Message));
+            _logger.LogError("SafeTweaks", $"HAGS tweak failed: {ex.Message}");
+        }
 
-            if (await _telemetryTweak.ApplyAsync(desired.DisableNvidiaTelemetry, isDryRun, cancellationToken).ConfigureAwait(false))
+        try
+        {
+            if (await _telemetryTweak.ApplyAsync(desired.DisableNvidiaTelemetry, isDryRun, cancellationToken, currentState.Telemetry).ConfigureAwait(false))
             {
                 applied++;
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            errors++;
+            failures.Add(new TweakFailureDetail("Tweaks_Telemetry_Title", ex.Message));
+            _logger.LogError("SafeTweaks", $"Telemetry tweak failed: {ex.Message}");
+        }
 
-            (bool drsChanged, bool drsOk, string drsError) = _driverProfileTweak.Apply(desired, isDryRun);
+        try
+        {
+            (bool drsChanged, bool drsOk, string drsError) = _driverProfileTweak.Apply(desired, isDryRun, currentState.DriverProfile);
             if (drsChanged)
             {
                 if (drsOk)
@@ -185,14 +240,20 @@ public sealed class SafeTweaksService
                 else
                 {
                     errors++;
+                    failures.Add(new TweakFailureDetail("Tweaks_SectionDriverProfile", drsError));
                     _logger.LogError("SafeTweaks", drsError);
                 }
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             errors++;
-            _logger.LogError("SafeTweaks", $"Failed while applying tweaks: {ex.Message}");
+            failures.Add(new TweakFailureDetail("Tweaks_SectionDriverProfile", ex.Message));
+            _logger.LogError("SafeTweaks", $"Global NVAPI DRS tweak failed: {ex.Message}");
         }
 
         return new SafeTweaksApplyResult
@@ -208,7 +269,8 @@ public sealed class SafeTweaksService
             RebootRecommended = rebootRecommended,
             SummaryMessage = isDryRun
                 ? $"[Dry-Run] Simulated {applied} tweak change(s)."
-                : $"Applied {applied} tweak change(s) ({errors} error(s))."
+                : $"Applied {applied} tweak change(s) ({errors} error(s)).",
+            Failures = failures
         };
     }
 
@@ -242,10 +304,11 @@ public sealed class SafeTweaksService
         int restored = 0;
         int errors = 0;
         bool rebootRecommended = false;
+        var failures = new List<TweakFailureDetail>();
 
-        try
+        if (savedBaseline is not null)
         {
-            if (savedBaseline is not null)
+            try
             {
                 if (savedBaseline.MsiDevices.Count == 0 && currentState.MsiMode.Devices.Count > 0)
                 {
@@ -269,7 +332,20 @@ public sealed class SafeTweaksService
                         rebootRecommended = true;
                     }
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                failures.Add(new TweakFailureDetail("Tweaks_Msi_Title", ex.Message));
+                _logger.LogError("SafeTweaks", $"MSI Mode restore failed: {ex.Message}");
+            }
 
+            try
+            {
                 if (_mpoTweak.RestoreFromBaseline(savedBaseline.OriginalOverlayTestMode, isDryRun))
                 {
                     restored++;
@@ -278,7 +354,20 @@ public sealed class SafeTweaksService
                         rebootRecommended = true;
                     }
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                failures.Add(new TweakFailureDetail("Tweaks_Mpo_Title", ex.Message));
+                _logger.LogError("SafeTweaks", $"MPO restore failed: {ex.Message}");
+            }
 
+            try
+            {
                 if (_hagsTweak.RestoreFromBaseline(savedBaseline.OriginalHwSchMode, isDryRun))
                 {
                     restored++;
@@ -287,13 +376,39 @@ public sealed class SafeTweaksService
                         rebootRecommended = true;
                     }
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                failures.Add(new TweakFailureDetail("Tweaks_Hags_Title", ex.Message));
+                _logger.LogError("SafeTweaks", $"HAGS restore failed: {ex.Message}");
+            }
 
+            try
+            {
                 if (await _telemetryTweak.RestoreFromBaselineAsync(savedBaseline, isDryRun, cancellationToken).ConfigureAwait(false))
                 {
                     restored++;
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                failures.Add(new TweakFailureDetail("Tweaks_Telemetry_Title", ex.Message));
+                _logger.LogError("SafeTweaks", $"Telemetry restore failed: {ex.Message}");
+            }
 
-                (bool drsChanged, bool drsOk, _) = _driverProfileTweak.RestoreFromRawBaseline(
+            try
+            {
+                (bool drsChanged, bool drsOk, string drsError) = _driverProfileTweak.RestoreFromRawBaseline(
                     savedBaseline.HasDriverProfileBaseline ? savedBaseline.DriverProfileRaw : null,
                     isDryRun);
                 if (drsChanged)
@@ -305,28 +420,55 @@ public sealed class SafeTweaksService
                     else
                     {
                         errors++;
+                        failures.Add(new TweakFailureDetail("Tweaks_SectionDriverProfile", drsError));
                     }
                 }
             }
-            else
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                string baselineReason = baselineLoad.Status == BaselineLoadStatus.Corrupted
-                    ? $"Baseline snapshot '{_snapshotService.BaselineFilePath}' is corrupted or unreadable ({baselineLoad.ErrorMessage})."
-                    : $"Baseline snapshot '{_snapshotService.BaselineFilePath}' was not found.";
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                failures.Add(new TweakFailureDetail("Tweaks_SectionDriverProfile", ex.Message));
+                _logger.LogError("SafeTweaks", $"Global NVAPI DRS restore failed: {ex.Message}");
+            }
+        }
+        else
+        {
+            string baselineReason = baselineLoad.Status == BaselineLoadStatus.Corrupted
+                ? $"Baseline snapshot '{_snapshotService.BaselineFilePath}' is corrupted or unreadable ({baselineLoad.ErrorMessage})."
+                : $"Baseline snapshot '{_snapshotService.BaselineFilePath}' was not found.";
 
-                _logger.LogWarning(
-                    "SafeTweaks",
-                    $"{baselineReason} Falling back to safe Windows/NVIDIA defaults while preserving current GPU MSI Mode state (MSISupported will not be forced to 0).");
+            _logger.LogWarning(
+                "SafeTweaks",
+                $"{baselineReason} Falling back to safe Windows/NVIDIA defaults while preserving current GPU MSI Mode state (MSISupported will not be forced to 0).");
 
+            SafeTweaksDesiredConfig defaults = SafeTweaksPresets.WindowsAndNvidiaDefaultsForState(currentState.MsiMode);
+
+            try
+            {
                 (int msiRestored, _, bool msiChanged) = _msiTweak.RestoreWithoutBaseline(currentState.MsiMode.Devices, isDryRun);
                 restored += msiRestored;
                 if (msiChanged && !isDryRun)
                 {
                     rebootRecommended = true;
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                failures.Add(new TweakFailureDetail("Tweaks_Msi_Title", ex.Message));
+                _logger.LogError("SafeTweaks", $"MSI Mode default restore failed: {ex.Message}");
+            }
 
-                SafeTweaksDesiredConfig defaults = SafeTweaksPresets.WindowsAndNvidiaDefaultsForState(currentState.MsiMode);
-
+            try
+            {
                 if (_mpoTweak.Apply(defaults.DisableMpo, isDryRun))
                 {
                     restored++;
@@ -335,7 +477,20 @@ public sealed class SafeTweaksService
                         rebootRecommended = true;
                     }
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                failures.Add(new TweakFailureDetail("Tweaks_Mpo_Title", ex.Message));
+                _logger.LogError("SafeTweaks", $"MPO default restore failed: {ex.Message}");
+            }
 
+            try
+            {
                 if (_hagsTweak.Apply(defaults.EnableHags, isDryRun))
                 {
                     restored++;
@@ -344,13 +499,39 @@ public sealed class SafeTweaksService
                         rebootRecommended = true;
                     }
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                failures.Add(new TweakFailureDetail("Tweaks_Hags_Title", ex.Message));
+                _logger.LogError("SafeTweaks", $"HAGS default restore failed: {ex.Message}");
+            }
 
+            try
+            {
                 if (await _telemetryTweak.ApplyAsync(defaults.DisableNvidiaTelemetry, isDryRun, cancellationToken).ConfigureAwait(false))
                 {
                     restored++;
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                failures.Add(new TweakFailureDetail("Tweaks_Telemetry_Title", ex.Message));
+                _logger.LogError("SafeTweaks", $"Telemetry default restore failed: {ex.Message}");
+            }
 
-                (bool drsChanged, bool drsOk, _) = _driverProfileTweak.Apply(defaults, isDryRun);
+            try
+            {
+                (bool drsChanged, bool drsOk, string drsError) = _driverProfileTweak.Apply(defaults, isDryRun);
                 if (drsChanged)
                 {
                     if (drsOk)
@@ -360,14 +541,20 @@ public sealed class SafeTweaksService
                     else
                     {
                         errors++;
+                        failures.Add(new TweakFailureDetail("Tweaks_SectionDriverProfile", drsError));
                     }
                 }
             }
-        }
-        catch (Exception ex)
-        {
-            errors++;
-            _logger.LogError("SafeTweaks", $"Failed to restore baseline: {ex.Message}");
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors++;
+                failures.Add(new TweakFailureDetail("Tweaks_SectionDriverProfile", ex.Message));
+                _logger.LogError("SafeTweaks", $"Global NVAPI DRS default restore failed: {ex.Message}");
+            }
         }
 
         return new SafeTweaksRestoreResult
@@ -382,7 +569,8 @@ public sealed class SafeTweaksService
             RebootRecommended = rebootRecommended,
             SummaryMessage = isDryRun
                 ? $"[Dry-Run] Simulated restoring {restored} baseline item(s)."
-                : $"Restored {restored} baseline item(s) ({errors} error(s))."
+                : $"Restored {restored} baseline item(s) ({errors} error(s)).",
+            Failures = failures
         };
     }
 
@@ -396,7 +584,7 @@ public sealed class SafeTweaksService
         state.IsDisabled != disableMpo || (!disableMpo && state.RawOverlayTestMode is not null);
 
     private static bool HasHagsPendingChange(HagsTweakState state, bool enableHags) =>
-        state.RawHwSchMode != (enableHags ? HagsTweak.EnabledValue : HagsTweak.DisabledValue);
+        state.IsEnabled != enableHags;
 
     private static bool HasTelemetryPendingChange(TelemetryTweakState state, bool disableTelemetry)
     {
@@ -429,6 +617,7 @@ public sealed class SafeTweaksService
         state.IsNvApiAvailable &&
         (state.LowLatencyMode != desired.LowLatencyMode ||
          state.FrameRateLimitFps != desired.FrameRateLimitFps ||
+         (desired.FrameRateLimitFps == 0 && state.RawBaseline.HasFrameRateLimiterV3 && state.RawBaseline.FrameRateLimiterV3Value != 0) ||
          state.PowerManagementMode != desired.PowerManagementMode ||
          state.ShaderCacheSize != desired.ShaderCacheSize);
 }
