@@ -68,11 +68,13 @@ The app starts unprivileged (`asInvoker`) with **Dry-Run Mode** enabled by defau
 
 All official binaries are built from this repository by [`.github/workflows/release.yml`](.github/workflows/release.yml). You can inspect the code or build locally from source below.
 
-### Release v0.5.1 Verification
+### Release v0.6.0 Verification
 
-- **File:** `NvForge.exe` (`74,799,605` bytes)
-- **SHA-256:** `4c1f244a5fa42fca84d6163943ae0dac80c7836c3e950ae14c1ce027d10ee16c`
-- **VirusTotal:** [1/70 detections](https://www.virustotal.com/gui/file/4c1f244a5fa42fca84d6163943ae0dac80c7836c3e950ae14c1ce027d10ee16c) — single heuristic false positive from `Bkav Pro` (`W32.Malware.5B742C8E`) on the unsigned `.NET 8` single-file binary; 69/70 engines report clean (including Microsoft Defender, BitDefender, Kaspersky, ESET-NOD32, CrowdStrike Falcon, and Malwarebytes).
+- **File:** `NvForge.exe` (`74,859,825` bytes)
+- **SHA-256:** `5340b6d1b5eb4558b1c4b4b0c5e683bcc75e6b86a09f715097d206388b5baf55`
+- **VirusTotal:** [1/69 detections](https://www.virustotal.com/gui/file/5340b6d1b5eb4558b1c4b4b0c5e683bcc75e6b86a09f715097d206388b5baf55) - single heuristic false positive from `Bkav Pro` (`W32.Malware.CF4C1D74`) on the unsigned `.NET 8` single-file binary; 68/69 engines report clean (including Microsoft Defender, BitDefender, Kaspersky, ESET-NOD32, CrowdStrike Falcon, and Malwarebytes).
+
+![VirusTotal Report v0.6.0](docs/screenshots/virustotal_v0.6.0.png)
 
 Each GitHub Release on the [Releases page](https://github.com/Artem-462/NvForge/releases) includes a `SHA256SUMS.txt` file. Verify a downloaded binary locally with PowerShell:
 
