@@ -4,9 +4,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tweaks;
 
-/// <summary>
-/// Reads and safely toggles PCIe Message Signaled Interrupts (MSI Mode) strictly for NVIDIA display GPUs.
-/// </summary>
 public sealed class MsiModeTweak
 {
     public const string MsiSupportedValueName = "MSISupported";
@@ -134,7 +131,7 @@ public sealed class MsiModeTweak
 
             _logger.LogInfo(
                 "SafeTweaks.MSI",
-                $"[OK] Set {MsiSupportedValueName}={desiredMsi}, {DevicePriorityValueName}={priority} on '{device.DeviceInstanceId}'.");
+                $"Set {MsiSupportedValueName}={desiredMsi}, {DevicePriorityValueName}={priority} on '{device.DeviceInstanceId}'.");
             applied++;
             changed = true;
         }
@@ -191,7 +188,7 @@ public sealed class MsiModeTweak
             _registry.DeleteValue(RegistryHiveKind.LocalMachine, affinitySubKey, DevicePriorityValueName);
             _logger.LogInfo(
                 "SafeTweaks.MSI",
-                $"[OK] Reset {DevicePriorityValueName} to Undefined on '{device.DeviceInstanceId}' while preserving {MsiSupportedValueName}.");
+                $"Reset {DevicePriorityValueName} to Undefined on '{device.DeviceInstanceId}' while preserving {MsiSupportedValueName}.");
             restored++;
             changed = true;
         }
@@ -249,7 +246,7 @@ public sealed class MsiModeTweak
                 _registry.DeleteValue(RegistryHiveKind.LocalMachine, affinitySubKey, DevicePriorityValueName);
             }
 
-            _logger.LogInfo("SafeTweaks.MSI", $"[OK] Restored MSI baseline for '{entry.DeviceInstanceId}'.");
+            _logger.LogInfo("SafeTweaks.MSI", $"Restored MSI baseline for '{entry.DeviceInstanceId}'.");
             restored++;
             changed = true;
         }

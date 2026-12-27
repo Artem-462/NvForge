@@ -3,9 +3,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tweaks.GameProfiles;
 
-/// <summary>
-/// Manages per-game NVAPI DRS profiles, automatic DRS binary backups, Dry-Run safety, and .nip import/export.
-/// </summary>
 public sealed class GameProfileService
 {
     public const int MinFpsCap = DriverProfileTweakService.MinFpsCap;
@@ -276,7 +273,7 @@ public sealed class GameProfileService
         {
             _logger.LogInfo(
                 "GameProfiles.NVAPI",
-                $"[OK] Saved DRS profile '{targetProfileName}' ({game.ExecutableName}): {totalSet} set, {totalDelete} deleted.");
+                $"Saved DRS profile '{targetProfileName}' ({game.ExecutableName}): {totalSet} set, {totalDelete} deleted.");
             return new GameProfileApplyResult
             {
                 WasDryRun = false,
@@ -338,7 +335,7 @@ public sealed class GameProfileService
 
         if (opResult.Succeeded)
         {
-            _logger.LogInfo("GameProfiles.NVAPI", $"[OK] Reset DRS profile for '{game.Name}' ({game.ExecutableName}).");
+            _logger.LogInfo("GameProfiles.NVAPI", $"Reset DRS profile for '{game.Name}' ({game.ExecutableName}).");
             return new GameProfileResetResult
             {
                 WasDryRun = false,
@@ -588,7 +585,7 @@ public sealed class GameProfileService
 
         _logger.LogInfo(
             "GameProfiles.NIP",
-            $"[OK] Imported {appliedProfiles} .nip profile(s) ({appliedSettings} setting(s)).");
+            $"Imported {appliedProfiles} .nip profile(s) ({appliedSettings} setting(s)).");
 
         return new NipImportResult
         {

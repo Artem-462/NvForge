@@ -3,10 +3,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Dynamic P/Invoke wrapper over nvml.dll for GPU telemetry, PCIe link health, throttle reasons,
-/// and official hardware-bounded power/fan controls.
-/// </summary>
 public sealed class NativeNvmlClient : INvmlClient
 {
     private const int NvmlSuccess = 0;

@@ -8,9 +8,6 @@ public sealed record ErrorGuidance(
     string LocalizationKey,
     object[] FormatArgs);
 
-/// <summary>
-/// Translates low-level Win32, NVAPI, NVML, Authenticode, disk, and network errors into concise localized guidance.
-/// </summary>
 public static partial class ErrorGuidanceResolver
 {
     public const int NvApiSettingNotFound = -160;

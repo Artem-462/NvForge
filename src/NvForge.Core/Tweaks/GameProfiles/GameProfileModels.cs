@@ -2,9 +2,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Tweaks.GameProfiles;
 
-/// <summary>
-/// Discovery source of a game entry.
-/// </summary>
 public enum GameSource
 {
     Steam = 0,
@@ -12,9 +9,6 @@ public enum GameSource
     Custom = 2
 }
 
-/// <summary>
-/// Per-game Power Management Mode override options.
-/// </summary>
 public enum GamePowerManagementOption
 {
     InheritGlobal = 0,
@@ -22,9 +16,6 @@ public enum GamePowerManagementOption
     PreferMaximumPerformance = 2
 }
 
-/// <summary>
-/// Per-game Frame Rate Limiter V3 override mode.
-/// </summary>
 public enum GameFrameRateLimitMode
 {
     InheritGlobal = 0,
@@ -32,9 +23,6 @@ public enum GameFrameRateLimitMode
     CustomCap = 2
 }
 
-/// <summary>
-/// Per-game Low Latency Mode override options.
-/// </summary>
 public enum GameLowLatencyOption
 {
     InheritGlobal = 0,
@@ -43,9 +31,6 @@ public enum GameLowLatencyOption
     Ultra = 3
 }
 
-/// <summary>
-/// Per-game Anisotropic Filtering override options.
-/// </summary>
 public enum GameAnisotropicFilteringOption
 {
     InheritGlobal = 0,
@@ -56,9 +41,6 @@ public enum GameAnisotropicFilteringOption
     X16 = 5
 }
 
-/// <summary>
-/// Per-game Vertical Sync override options.
-/// </summary>
 public enum GameVSyncOption
 {
     InheritGlobal = 0,
@@ -68,9 +50,6 @@ public enum GameVSyncOption
     FastSync = 4
 }
 
-/// <summary>
-/// Per-game Resizable BAR override options.
-/// </summary>
 public enum GameResizableBarOption
 {
     InheritGlobal = 0,
@@ -78,9 +57,6 @@ public enum GameResizableBarOption
     Enabled = 2
 }
 
-/// <summary>
-/// Represents an installed or manually added game discovered read-only on disk.
-/// </summary>
 public sealed record DiscoveredGame
 {
     public string Name { get; init; } = string.Empty;
@@ -94,17 +70,10 @@ public sealed record DiscoveredGame
     public int ActiveOverrideCount { get; init; }
 }
 
-/// <summary>
-/// Desired per-game NVAPI DRS setting overrides.
-/// Use InheritGlobal (or null for FrameRateLimitFps) to remove user overrides and inherit from the Global Base Profile.
-/// </summary>
 public sealed record GameProfileDesiredSettings
 {
     public GamePowerManagementOption PowerManagement { get; init; } = GamePowerManagementOption.InheritGlobal;
 
-    /// <summary>
-    /// Null = Inherit Global, 0 = Off, 30..500 = FPS cap.
-    /// </summary>
     public int? FrameRateLimitFps { get; init; }
 
     public GameLowLatencyOption LowLatency { get; init; } = GameLowLatencyOption.InheritGlobal;
@@ -113,9 +82,6 @@ public sealed record GameProfileDesiredSettings
     public GameResizableBarOption ResizableBar { get; init; } = GameResizableBarOption.InheritGlobal;
 }
 
-/// <summary>
-/// Read-only inspection result for a single game's NVAPI DRS profile.
-/// </summary>
 public sealed record GameProfileInspectionState
 {
     public bool IsNvApiAvailable { get; init; }
@@ -147,9 +113,6 @@ public sealed record GameProfileInspectionState
         new Dictionary<uint, NvApiDrsProfileSettingValue>();
 }
 
-/// <summary>
-/// Result of applying per-game NVAPI DRS overrides.
-/// </summary>
 public sealed record GameProfileApplyResult
 {
     public bool WasDryRun { get; init; }
@@ -161,9 +124,6 @@ public sealed record GameProfileApplyResult
     public string SummaryMessage { get; init; } = string.Empty;
 }
 
-/// <summary>
-/// Result of resetting a game's NVAPI DRS profile back to global defaults.
-/// </summary>
 public sealed record GameProfileResetResult
 {
     public bool WasDryRun { get; init; }
@@ -173,9 +133,6 @@ public sealed record GameProfileResetResult
     public string SummaryMessage { get; init; } = string.Empty;
 }
 
-/// <summary>
-/// Single setting entry inside an NVIDIA Profile Inspector (.nip) XML profile.
-/// </summary>
 public sealed record NipProfileSettingEntry(
     string SettingNameInfo,
     uint SettingId,
@@ -184,25 +141,16 @@ public sealed record NipProfileSettingEntry(
     NvApiDrsValueType ValueType,
     string? StringValue = null);
 
-/// <summary>
-/// Represents a single profile block inside an NVIDIA Profile Inspector (.nip) XML document.
-/// </summary>
 public sealed record NipProfileDocument(
     string ProfileName,
     IReadOnlyList<string> Executables,
     IReadOnlyList<NipProfileSettingEntry> Settings);
 
-/// <summary>
-/// Validation and parse result for an NVIDIA Profile Inspector (.nip) XML document.
-/// </summary>
 public sealed record NipParseResult(
     bool IsValid,
     IReadOnlyList<NipProfileDocument> Profiles,
     string ErrorMessage);
 
-/// <summary>
-/// Result of importing one or more .nip profiles into NVAPI DRS.
-/// </summary>
 public sealed record NipImportResult
 {
     public bool WasDryRun { get; init; }

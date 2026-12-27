@@ -1,8 +1,5 @@
 namespace NvForge.Core.Models;
 
-/// <summary>
-/// Hardware-Accelerated GPU Scheduling (HAGS) state.
-/// </summary>
 public enum HagsStatus
 {
     Unknown = 0,
@@ -11,9 +8,6 @@ public enum HagsStatus
     Unsupported = 3
 }
 
-/// <summary>
-/// PCI Resizable BAR (ReBAR) state.
-/// </summary>
 public enum ResizableBarStatus
 {
     Unknown = 0,
@@ -22,9 +16,6 @@ public enum ResizableBarStatus
     Unsupported = 3
 }
 
-/// <summary>
-/// Windows and platform feature readiness indicators collected via read-only probes.
-/// </summary>
 public sealed record FeatureReadinessInfo
 {
     public HagsStatus HagsStatus { get; init; } = HagsStatus.Unknown;

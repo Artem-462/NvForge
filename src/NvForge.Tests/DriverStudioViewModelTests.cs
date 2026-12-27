@@ -319,4 +319,224 @@ public sealed class DriverStudioViewModelTests : IDisposable
         public DirectoryCleanupResult CleanDirectoryContents(string path, bool removeRootDirectory, CancellationToken cancellationToken = default) =>
             new(0, 0, 0, 0, [], []);
     }
+
+    [Fact]
+    public async Task CleanInstallerBuildTransitions_AndPurgeStaleErrorClear()
+    {
+        var env = new SandboxEnvironmentPathProvider(_tempRoot);
+        Directory.CreateDirectory(env.LocalAppData);
+        Directory.CreateDirectory(env.ProgramData);
+        Directory.CreateDirectory(env.TempDirectory);
+
+        string fakeInstaller = Path.Combine(_tempRoot, "582.78-desktop.exe");
+        string fakeSevenZip = Path.Combine(_tempRoot, "7z.exe");
+        File.WriteAllText(fakeInstaller, "stub");
+        File.WriteAllText(fakeSevenZip, "stub");
+
+        var runner = new FakeCommandRunner(resultFactory: (_, args) =>
+        {
+            if (args[0] == "l")
+            {
+                return new CommandExecutionResult(
+                    0,
+                    "----------\nPath = setup.exe\nAttributes = A\n\nPath = setup.cfg\nAttributes = A\n\nPath = Display.Driver\\a.sys\nAttributes = A\n\nPath = MSVCRT\\vc.dll\nAttributes = A\n\nPath = PPC\\ppc.inf\nAttributes = A\n",
+                    string.Empty);
+            }
+
+            string? outArg = args.FirstOrDefault(a => a.StartsWith("-o", StringComparison.Ordinal));
+            if (outArg is not null)
+            {
+                string outDir = outArg[2..];
+                Directory.CreateDirectory(outDir);
+                File.WriteAllText(Path.Combine(outDir, "setup.cfg"), "<setup><manifest /><install /></setup>");
+                File.WriteAllText(Path.Combine(outDir, "setup.exe"), "setup");
+            }
+
+            return new CommandExecutionResult(0, string.Empty, string.Empty);
+        });
+
+        LocalizationService loc = CreateRepoLocalizationService();
+        loc.SetLanguage("en");
+        var fs = new WindowsFileSystemOperator();
+        var logger = new DiagnosticLogger();
+        var priv = new FakePrivilegeChecker(isAdmin: false);
+        var boot = new FakeBootModeProvider(WindowsBootMode.Normal);
+        var shell = new TrackingShellLauncher();
+
+        var stripper = new DriverStripperService(
+            runner, fs, env, logger,
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation),
+            availableFreeSpaceProvider: _ => 10L * 1024 * 1024 * 1024);
+
+        using var vm = new DriverStudioViewModel(
+            new NvPurgeService(new FakePnpDriverEnumerator([]), new FakeServiceOperator(), new FakeScheduledTaskOperator([]), new FakeRegistryOperator(), fs, runner, boot, new FakeRestorePointProvider(), priv, env, logger),
+            stripper,
+            new CacheCleanerService(fs, priv, env, logger),
+            new FakeDriverCatalogService([], new Dictionary<int, IReadOnlyList<NvidiaCatalogEntry>>(), null),
+            new FakeDriverDownloadService(),
+            shell,
+            boot,
+            priv,
+            loc,
+            logger);
+
+        vm.IsDryRunMode = false;
+        await vm.ExecutePurgeCommand.ExecuteAsync(null);
+        Assert.True(vm.HasPurgeStatusMessage);
+        Assert.True(vm.IsPurgeStatusError);
+
+        // Starting a new Dry-Run clears the previous error flag immediately.
+        vm.IsDryRunMode = true;
+        await vm.ExecutePurgeCommand.ExecuteAsync(null);
+        Assert.False(vm.IsPurgeStatusError);
+
+        var changedProps = new List<string?>();
+        vm.PropertyChanged += (_, e) => changedProps.Add(e.PropertyName);
+
+        vm.UpdateSystemContext(new GpuInfo { IsDetected = true, IsNvidia = true, Name = "NVIDIA GeForce GTX 1060 6GB", Architecture = GpuArchitecture.Pascal }, new WindowsSystemInfo());
+        vm.SelectedInstallerPath = fakeInstaller;
+        vm.SevenZipPath = fakeSevenZip;
+        vm.IsSevenZipDetected = true;
+        vm.IsDryRunMode = false;
+
+        await vm.InspectInstallerCommand.ExecuteAsync(null);
+        Assert.True(vm.HasInspectedInstaller);
+
+        SelectableStripperComponent msvcrt = vm.OptionalComponents.Single(c => c.Name == "MSVCRT");
+        Assert.True(msvcrt.IsSelected);
+        Assert.True(msvcrt.IsRecommendedBadge);
+
+        SelectableStripperComponent ppc = vm.OptionalComponents.Single(c => c.Name == "PPC");
+        Assert.False(ppc.IsSelected);
+        Assert.True(ppc.IsNotNeededBadge);
+        Assert.Contains("no VirtualLink USB-C port", ppc.HelpText, StringComparison.OrdinalIgnoreCase);
+
+        vm.UpdateSystemContext(new GpuInfo { IsDetected = true, IsNvidia = true, Name = "NVIDIA GeForce RTX 2080", Architecture = GpuArchitecture.Turing }, new WindowsSystemInfo());
+        Assert.False(ppc.IsNotNeededBadge);
+        Assert.Contains("RTX 2000", ppc.HelpText, StringComparison.OrdinalIgnoreCase);
+
+        changedProps.Clear();
+        await vm.BuildCleanInstallerCommand.ExecuteAsync(null);
+
+        Assert.True(vm.LastBuildWasLive);
+        Assert.True(vm.CanLaunchSetupExe);
+        Assert.True(vm.CanOpenBuiltOutputFolder);
+        Assert.Contains(nameof(DriverStudioViewModel.CanLaunchSetupExe), changedProps);
+        Assert.Contains(nameof(DriverStudioViewModel.CanOpenBuiltOutputFolder), changedProps);
+        Assert.Contains("-clean", vm.LaunchSetupButtonText, StringComparison.Ordinal);
+
+        bool exitedFired = false;
+        vm.SetupInstallerExited += (_, _) => exitedFired = true;
+        await vm.LaunchCleanSetupCommand.ExecuteAsync(null);
+        Assert.True(exitedFired);
+        Assert.Equal(1, shell.WaitLaunchCount);
+    }
+
+    [Fact]
+    public async Task LaunchCleanSetup_BlocksUntrustedSetupExeBeforeShellLaunch()
+    {
+        var env = new SandboxEnvironmentPathProvider(_tempRoot);
+        string fakeInstaller = Path.Combine(_tempRoot, "driver.exe");
+        string fakeSevenZip = Path.Combine(_tempRoot, "7z.exe");
+        File.WriteAllText(fakeInstaller, "stub");
+        File.WriteAllText(fakeSevenZip, "stub");
+
+        bool setupValid = true;
+        var verifier = new CallbackAuthenticodeVerifier((_, _) =>
+            setupValid
+                ? new AuthenticodeVerificationResult(true, "CN=NVIDIA Corporation", 0, string.Empty)
+                : new AuthenticodeVerificationResult(false, string.Empty, -2146762496, "Tampered setup.exe"));
+
+        var cmdRunner = new FakeCommandRunner(resultFactory: (_, args) =>
+        {
+            if (args[0] == "l")
+            {
+                return new CommandExecutionResult(0, "----------\nPath = setup.exe\nAttributes = A\nPath = Display.Driver\\a.sys\nAttributes = A\n", string.Empty);
+            }
+
+            string? outArg = args.FirstOrDefault(a => a.StartsWith("-o", StringComparison.Ordinal));
+            if (outArg is not null)
+            {
+                string outDir = outArg[2..];
+                Directory.CreateDirectory(outDir);
+                File.WriteAllText(Path.Combine(outDir, "setup.exe"), "setup");
+            }
+
+            return new CommandExecutionResult(0, string.Empty, string.Empty);
+        });
+
+        var fs = new WindowsFileSystemOperator();
+        var logger = new DiagnosticLogger();
+        var privilege = new FakePrivilegeChecker(isAdmin: false);
+        var bootMode = new FakeBootModeProvider(WindowsBootMode.Normal);
+        var shellSpy = new SpyShellLauncher();
+        var localization = CreateRepoLocalizationService();
+
+        var purgeService = new NvPurgeService(
+            new FakePnpDriverEnumerator([]),
+            new FakeServiceOperator(),
+            new FakeScheduledTaskOperator([]),
+            new FakeRegistryOperator(),
+            fs,
+            cmdRunner,
+            bootMode,
+            new FakeRestorePointProvider(),
+            privilege,
+            env,
+            logger);
+        var stripper = new DriverStripperService(cmdRunner, fs, env, logger, verifier);
+        var cache = new CacheCleanerService(fs, privilege, env, logger);
+
+        using var vm = new DriverStudioViewModel(
+            purgeService,
+            stripper,
+            cache,
+            new FakeDriverCatalogService([], new Dictionary<int, IReadOnlyList<NvidiaCatalogEntry>>(), null),
+            new FakeDriverDownloadService(),
+            shellSpy,
+            bootMode,
+            privilege,
+            localization,
+            logger);
+
+        vm.IsDryRunMode = false;
+        vm.SelectedInstallerPath = fakeInstaller;
+        vm.SevenZipPath = fakeSevenZip;
+        vm.IsSevenZipDetected = true;
+
+        await vm.InspectInstallerCommand.ExecuteAsync(null);
+        await vm.BuildCleanInstallerCommand.ExecuteAsync(null);
+        Assert.True(vm.CanLaunchSetupExe);
+
+        setupValid = false;
+        await vm.LaunchCleanSetupCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, shellSpy.LaunchCount);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
+    }
+
+    private sealed class TrackingShellLauncher : IShellLauncher
+    {
+        public int WaitLaunchCount { get; private set; }
+        public bool LaunchProcess(string fileName, IReadOnlyList<string> arguments, string? workingDirectory = null, bool runAsAdmin = false) => true;
+        public Task<bool> LaunchProcessAndWaitForExitAsync(string fileName, IReadOnlyList<string> arguments, string? workingDirectory = null, bool runAsAdmin = false, CancellationToken cancellationToken = default)
+        {
+            WaitLaunchCount++;
+            return Task.FromResult(true);
+        }
+        public bool OpenFolder(string folderPath) => true;
+        public bool OpenUrl(string url) => true;
+    }
+
+    private sealed class SpyShellLauncher : IShellLauncher
+    {
+        public int LaunchCount { get; private set; }
+        public bool LaunchProcess(string fileName, IReadOnlyList<string> arguments, string? workingDirectory = null, bool runAsAdmin = false)
+        {
+            LaunchCount++;
+            return true;
+        }
+        public bool OpenFolder(string folderPath) => true;
+        public bool OpenUrl(string url) => true;
+    }
 }

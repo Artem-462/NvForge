@@ -212,4 +212,12 @@ public sealed class AppUpdateServiceTests
         Assert.Equal("About_UpdateSecurityError", result.ErrorLocalizationKey);
         Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void CompareSemanticVersions_ComparesNumericPrereleaseIdentifiersNumerically()
+    {
+        Assert.True(AppUpdateService.CompareSemanticVersions("0.6.0-rc.10", "0.6.0-rc.2") > 0);
+        Assert.True(AppUpdateService.CompareSemanticVersions("0.6.0-rc.2", "0.6.0-rc.10") < 0);
+        Assert.True(AppUpdateService.CompareSemanticVersions("0.6.0", "0.6.0-rc.10") > 0);
+    }
 }

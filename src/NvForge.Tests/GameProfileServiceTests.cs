@@ -195,7 +195,7 @@ public sealed class GameProfileServiceTests : IDisposable
     [Fact]
     public void ReadOnlyNativeNvApiSmokeCheck_ProfileLookupAndEnumerateAreSafe()
     {
-        // Strictly read-only smoke probe wrapped defensively.
+        // Live smoke probe against nvapi64.dll if present.
         using var client = new NativeNvApiDrsClient();
         NvApiDrsAvailability availability = client.ProbeAvailability();
         Assert.NotNull(availability);

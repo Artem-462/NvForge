@@ -4,9 +4,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tweaks;
 
-/// <summary>
-/// Manages Windows Desktop Window Manager Multi-Plane Overlay (MPO) via HKLM\SOFTWARE\Microsoft\Windows\Dwm\OverlayTestMode.
-/// </summary>
 public sealed class MpoTweak
 {
     public const string DwmRegistryPath = @"SOFTWARE\Microsoft\Windows\Dwm";
@@ -50,12 +47,12 @@ public sealed class MpoTweak
         if (disableMpo)
         {
             _registry.SetDwordValue(RegistryHiveKind.LocalMachine, DwmRegistryPath, OverlayTestModeValueName, DisabledValue);
-            _logger.LogInfo("SafeTweaks.MPO", $"[OK] Disabled MPO ({OverlayTestModeValueName} = {DisabledValue}).");
+            _logger.LogInfo("SafeTweaks.MPO", $"Disabled MPO ({OverlayTestModeValueName} = {DisabledValue}).");
         }
         else
         {
             _registry.DeleteValue(RegistryHiveKind.LocalMachine, DwmRegistryPath, OverlayTestModeValueName);
-            _logger.LogInfo("SafeTweaks.MPO", $"[OK] Restored Windows Default MPO (removed {OverlayTestModeValueName}).");
+            _logger.LogInfo("SafeTweaks.MPO", $"Restored Windows Default MPO (removed {OverlayTestModeValueName}).");
         }
 
         return true;
@@ -82,12 +79,12 @@ public sealed class MpoTweak
         if (originalOverlayTestMode.HasValue)
         {
             _registry.SetDwordValue(RegistryHiveKind.LocalMachine, DwmRegistryPath, OverlayTestModeValueName, originalOverlayTestMode.Value);
-            _logger.LogInfo("SafeTweaks.MPO", $"[OK] Restored {OverlayTestModeValueName} = {originalOverlayTestMode.Value}.");
+            _logger.LogInfo("SafeTweaks.MPO", $"Restored {OverlayTestModeValueName} = {originalOverlayTestMode.Value}.");
         }
         else
         {
             _registry.DeleteValue(RegistryHiveKind.LocalMachine, DwmRegistryPath, OverlayTestModeValueName);
-            _logger.LogInfo("SafeTweaks.MPO", $"[OK] Deleted {OverlayTestModeValueName} to restore baseline.");
+            _logger.LogInfo("SafeTweaks.MPO", $"Deleted {OverlayTestModeValueName} to restore baseline.");
         }
 
         return true;

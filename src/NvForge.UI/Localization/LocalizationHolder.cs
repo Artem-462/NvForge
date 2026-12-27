@@ -4,9 +4,6 @@ using NvForge.Core.Localization;
 
 namespace NvForge.UI.Localization;
 
-/// <summary>
-/// Provides shared access to the application's live <see cref="ILocalizationService"/> for XAML markup bindings.
-/// </summary>
 public static class LocalizationHolder
 {
     private static ILocalizationService? _instance;

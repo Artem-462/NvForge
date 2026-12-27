@@ -1,17 +1,11 @@
 namespace NvForge.Core.Abstractions;
 
-/// <summary>
-/// Read-only metadata for a Windows service.
-/// </summary>
 public sealed record WindowsServiceInfo(
     string ServiceName,
     string DisplayName,
     string State,
     string StartMode);
 
-/// <summary>
-/// Inspects, configures, starts, stops, and deletes verified Windows services.
-/// </summary>
 public interface IServiceOperator
 {
     WindowsServiceInfo? GetService(string serviceName);

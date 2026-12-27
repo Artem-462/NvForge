@@ -25,10 +25,6 @@ public interface INvidiaDriverDownloadService
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>
-/// Streams verified official NVIDIA driver installers into %LOCALAPPDATA%\NvForge\Downloads
-/// using an atomic .part temporary file, strict redirect validation, and Dry-Run compliance.
-/// </summary>
 public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
 {
     public const long MinDownloadFreeSpaceBytes = 2L * 1024 * 1024 * 1024;
@@ -302,7 +298,7 @@ public sealed class NvidiaDriverDownloadService : INvidiaDriverDownloadService
                 };
             }
 
-            // Defense-in-depth check in case an injected HttpMessageHandler rewrote RequestUri.
+            // Re-check final RequestUri in case a handler rewrote it.
             if (response.RequestMessage?.RequestUri is Uri effectiveUri)
             {
                 SecurityValidationResult effectiveCheck =

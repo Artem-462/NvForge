@@ -3,17 +3,11 @@ using System.Text.RegularExpressions;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// Formats raw Windows WMI/Registry NVIDIA driver metadata into user-friendly strings.
-/// </summary>
 public static partial class NvidiaDriverVersionFormatter
 {
     [GeneratedRegex(@"^\d{3}\.\d{2}$")]
     private static partial Regex ShortVersionRegex();
 
-    /// <summary>
-    /// Converts a Windows WMI driver version (e.g., <c>32.0.15.6636</c>) to standard NVIDIA format (<c>566.36</c>).
-    /// </summary>
     public static string FormatDriverVersion(string? rawVersion)
     {
         if (string.IsNullOrWhiteSpace(rawVersion))
@@ -79,9 +73,6 @@ public static partial class NvidiaDriverVersionFormatter
                thirdPart >= 10000;
     }
 
-    /// <summary>
-    /// Converts a WMI DMTF date string (e.g., <c>20241203000000.000000-000</c>) into <c>yyyy-MM-dd</c>.
-    /// </summary>
     public static string FormatWmiDriverDate(string? wmiDriverDate)
     {
         if (string.IsNullOrWhiteSpace(wmiDriverDate))
@@ -104,9 +95,6 @@ public static partial class NvidiaDriverVersionFormatter
         return "Unknown";
     }
 
-    /// <summary>
-    /// Formats a byte count into a readable GiB/MiB string for GPU VRAM display.
-    /// </summary>
     public static string FormatBytes(ulong bytes)
     {
         if (bytes == 0)

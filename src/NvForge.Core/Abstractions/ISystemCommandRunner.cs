@@ -1,8 +1,5 @@
 namespace NvForge.Core.Abstractions;
 
-/// <summary>
-/// Captures the result of an external command invocation.
-/// </summary>
 public sealed record CommandExecutionResult(
     int ExitCode,
     string StandardOutput,
@@ -12,9 +9,6 @@ public sealed record CommandExecutionResult(
     public bool IsSuccess => ExitCode == 0 && !TimedOut;
 }
 
-/// <summary>
-/// Executes external OS utilities with timeout and output capture.
-/// </summary>
 public interface ISystemCommandRunner
 {
     Task<CommandExecutionResult> RunAsync(
@@ -24,10 +18,7 @@ public interface ISystemCommandRunner
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Executes an external command with a pre-validated raw argument string for Windows tools
-    /// such as msiexec.exe whose PROPERTY="value" syntax breaks under ArgumentList outer quoting.
-    /// </summary>
+    // Raw argument string for tools like msiexec.exe whose PROPERTY="value" syntax breaks under ArgumentList quoting.
     Task<CommandExecutionResult> RunWithRawArgumentsAsync(
         string fileName,
         string rawArguments,

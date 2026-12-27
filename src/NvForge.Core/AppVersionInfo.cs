@@ -2,21 +2,12 @@ using System.Reflection;
 
 namespace NvForge.Core;
 
-/// <summary>
-/// Resolves the application version from assembly metadata as a single source of truth.
-/// </summary>
 public static class AppVersionInfo
 {
     public const string FallbackVersion = "0.0.0";
 
-    /// <summary>
-    /// Gets the current NvForge application version without build metadata suffixes.
-    /// </summary>
     public static string Current => GetVersion(ResolvePreferredAssembly());
 
-    /// <summary>
-    /// Extracts a normalized version string from the specified assembly, falling back gracefully if unavailable.
-    /// </summary>
     public static string GetVersion(Assembly? assembly)
     {
         if (assembly is null)
@@ -46,9 +37,6 @@ public static class AppVersionInfo
         return FallbackVersion;
     }
 
-    /// <summary>
-    /// Trims whitespace, strips leading 'v', and removes '+commit' metadata suffixes.
-    /// </summary>
     public static string? NormalizeVersionString(string? rawVersion)
     {
         if (string.IsNullOrWhiteSpace(rawVersion))

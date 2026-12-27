@@ -1,8 +1,5 @@
 namespace NvForge.Core.Updates;
 
-/// <summary>
-/// Result of a manual, user-initiated check against the official NvForge GitHub Releases endpoint.
-/// </summary>
 public sealed record AppUpdateCheckResult
 {
     public bool Succeeded { get; init; }
@@ -23,9 +20,6 @@ public sealed record AppUpdateCheckResult
     public string ErrorMessage { get; init; } = string.Empty;
 }
 
-/// <summary>
-/// Checks for newer NvForge releases strictly on explicit user request.
-/// </summary>
 public interface IAppUpdateService
 {
     Task<AppUpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default);

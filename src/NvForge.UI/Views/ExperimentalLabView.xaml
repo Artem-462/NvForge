@@ -149,7 +149,7 @@
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="24,0,24,24">
             <Grid>
 
-                <!-- ==================== TAB 1: GPU HEALTH (NVML) ==================== -->
+                <!-- Tab 1: GPU Health (NVML) -->
                 <StackPanel Visibility="{Binding IsGpuHealthTab, Converter={StaticResource BoolToVis}}">
 
                     <!-- Monitor Control Strip -->
@@ -605,7 +605,7 @@
                     </Grid>
                 </StackPanel>
 
-                <!-- ==================== TAB 2: A/B TWEAK VERIFIER (PRESENTMON) ==================== -->
+                <!-- Tab 2: A/B Tweak Verifier -->
                 <StackPanel DataContext="{Binding BenchmarkVerifier}"
                             Visibility="{Binding DataContext.IsAbVerifierTab, RelativeSource={RelativeSource AncestorType=Grid}, Converter={StaticResource BoolToVis}}">
 
@@ -1197,7 +1197,7 @@
                                 </Grid>
                             </Border>
 
-                            <!-- Scientific Validity Warnings -->
+                            <!-- Validity Warnings -->
                             <Border CornerRadius="6"
                                     Padding="12,9"
                                     Margin="0,0,0,12"
@@ -1388,7 +1388,7 @@
                     </ui:Card>
                 </StackPanel>
 
-                <!-- ==================== TAB 3: POWER & FAN CONTROL ==================== -->
+                <!-- Tab 3: Power & Fan Control -->
                 <StackPanel x:Name="PowerFanRoot"
                             Margin="0,0,14,0"
                             DataContext="{Binding PowerFanControl}"
@@ -1828,7 +1828,7 @@
                                                       StrokeDashArray="4,3"
                                                       Opacity="0.65" />
 
-                                            <!-- Vertical temperature reference and thermal guardrail markers -->
+                                            <!-- Temperature reference markers -->
                                             <Line X1="{Binding Axis35LineX}" X2="{Binding Axis35LineX}" Y1="0" Y2="{Binding GraphCanvasHeight}" Stroke="{DynamicResource NvChartGridBrush}" StrokeThickness="1" />
                                             <Line X1="{Binding Axis50LineX}" X2="{Binding Axis50LineX}" Y1="0" Y2="{Binding GraphCanvasHeight}" Stroke="{DynamicResource NvChartGridBrush}" StrokeThickness="1" />
                                             <Line X1="{Binding Floor65LineX}" X2="{Binding Floor65LineX}" Y1="0" Y2="{Binding GraphCanvasHeight}" Stroke="{DynamicResource NvStatusWarnBrush}" StrokeThickness="1" StrokeDashArray="2,4" Opacity="0.35" />

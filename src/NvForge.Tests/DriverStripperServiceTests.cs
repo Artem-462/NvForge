@@ -1,3 +1,4 @@
+using System.Text;
 using System.Xml.Linq;
 using NvForge.Core.Abstractions;
 using NvForge.Core.Infrastructure;
@@ -467,5 +468,134 @@ public sealed class DriverStripperServiceTests : IDisposable
         Assert.False(result.Succeeded);
         Assert.False(File.Exists(result.SetupExePath));
         Assert.Contains(logger.Entries, e => e.Message.Contains("[SECURITY]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DriverStripper_SetupCfgUtf8RoundTrip_PreservesCyrillicUkrainianArabicAndSmartQuotes()
+    {
+        string fakeInstaller = Path.Combine(_sandboxRoot, "582.78-desktop.exe");
+        string fakeSevenZip = Path.Combine(_sandboxRoot, "7z.exe");
+        File.WriteAllText(fakeInstaller, "stub");
+        File.WriteAllText(fakeSevenZip, "stub");
+
+        const string unicodeSetupCfg = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <setup title="${{Title}}">
+              <strings>
+                <localized locale="0x0419">
+                  <string name="Title" value="Графический драйвер NVIDIA" />
+                </localized>
+                <localized locale="0x0422">
+                  <string name="Title" value="Графічний драйвер NVIDIA" />
+                </localized>
+                <localized locale="0x0401">
+                  <string name="Title" value="برنامج تشغيل الرسومات NVIDIA" />
+                </localized>
+                <localized locale="0x0409">
+                  <string name="Note" value="It’s ready… clean install" />
+                </localized>
+              </strings>
+              <manifest>
+                <file name="${{EulaHtmlFile}}" />
+                <file name="Display.Driver\nvlddmkm.sy_" />
+                <file name="NvTelemetry\NvTelemetry64.dll" />
+              </manifest>
+              <install>
+                <package name="Display.Driver" />
+                <package name="NvTelemetry" />
+              </install>
+            </setup>
+            """;
+
+        var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        var runner = new FakeCommandRunner(resultFactory: (_, args) =>
+        {
+            if (args[0] == "l")
+            {
+                return new CommandExecutionResult(0, "----------\nPath = setup.cfg\nAttributes = A\n\nPath = setup.exe\nAttributes = A\n\nPath = Display.Driver\\nvlddmkm.sy_\nAttributes = A\n", string.Empty);
+            }
+
+            string? outArg = args.FirstOrDefault(a => a.StartsWith("-o", StringComparison.Ordinal));
+            if (outArg is not null)
+            {
+                string outDir = outArg[2..];
+                Directory.CreateDirectory(outDir);
+                File.WriteAllText(Path.Combine(outDir, "setup.cfg"), unicodeSetupCfg, utf8NoBom);
+                if (args.Contains("setup.exe", StringComparer.OrdinalIgnoreCase))
+                {
+                    File.WriteAllText(Path.Combine(outDir, "setup.exe"), "signed-stub");
+                }
+            }
+
+            return new CommandExecutionResult(0, string.Empty, string.Empty);
+        });
+
+        var service = new DriverStripperService(
+            runner,
+            new WindowsFileSystemOperator(),
+            _env,
+            new DiagnosticLogger(),
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation),
+            availableFreeSpaceProvider: _ => 10L * 1024 * 1024 * 1024);
+
+        DriverInstallerInspectionResult inspected = await service.InspectInstallerAsync(fakeInstaller, fakeSevenZip);
+        Assert.True(inspected.Succeeded);
+        Assert.NotNull(inspected.RawSetupCfgXml);
+        Assert.Contains("Графический драйвер NVIDIA", inspected.RawSetupCfgXml!, StringComparison.Ordinal);
+        Assert.Contains("Графічний драйвер NVIDIA", inspected.RawSetupCfgXml!, StringComparison.Ordinal);
+        Assert.Contains("برنامج تشغيل الرسومات NVIDIA", inspected.RawSetupCfgXml!, StringComparison.Ordinal);
+        Assert.Contains("It’s ready", inspected.RawSetupCfgXml!, StringComparison.Ordinal);
+
+        DriverStripperBuildResult built = await service.BuildCleanInstallerAsync(new DriverStripperBuildRequest
+        {
+            InstallerExePath = fakeInstaller,
+            SevenZipPath = fakeSevenZip,
+            Components = inspected.Components,
+            RootFiles = inspected.RootFiles,
+            RawSetupCfgXml = inspected.RawSetupCfgXml,
+            IsDryRun = false
+        });
+
+        Assert.True(built.Succeeded, built.ErrorMessage);
+        byte[] rawBytes = await File.ReadAllBytesAsync(Path.Combine(built.OutputDirectory, "setup.cfg"));
+        Assert.False(rawBytes.Length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF);
+
+        string roundTripped = Encoding.UTF8.GetString(rawBytes);
+        Assert.Contains("Графический драйвер NVIDIA", roundTripped, StringComparison.Ordinal);
+        Assert.Contains("Графічний драйвер NVIDIA", roundTripped, StringComparison.Ordinal);
+        Assert.Contains("برنامج تشغيل الرسومات NVIDIA", roundTripped, StringComparison.Ordinal);
+        Assert.Contains("It’s ready", roundTripped, StringComparison.Ordinal);
+        Assert.DoesNotContain("NvTelemetry", roundTripped, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task BuildCleanInstallerAsync_RejectsWhenFreeDiskSpaceBelow3Gb()
+    {
+        string fakeInstaller = Path.Combine(_sandboxRoot, "582.78.exe");
+        string fakeSevenZip = Path.Combine(_sandboxRoot, "7z.exe");
+        File.WriteAllText(fakeInstaller, "stub");
+        File.WriteAllText(fakeSevenZip, "stub");
+
+        var runner = new FakeCommandRunner();
+        var stripper = new DriverStripperService(
+            runner,
+            new WindowsFileSystemOperator(),
+            _env,
+            new DiagnosticLogger(),
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation),
+            availableFreeSpaceProvider: _ => 1L * 1024 * 1024 * 1024);
+
+        DriverStripperBuildResult buildResult = await stripper.BuildCleanInstallerAsync(new DriverStripperBuildRequest
+        {
+            InstallerExePath = fakeInstaller,
+            SevenZipPath = fakeSevenZip,
+            Components = [],
+            RootFiles = ["setup.exe"],
+            IsDryRun = false
+        });
+
+        Assert.False(buildResult.Succeeded);
+        Assert.Contains("InsufficientDiskSpace", buildResult.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(runner.Invocations);
     }
 }

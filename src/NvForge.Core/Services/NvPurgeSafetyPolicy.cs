@@ -3,9 +3,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// Strict NVIDIA-only allowlists and anti-injection validators enforced before both scanning and mutating operations.
-/// </summary>
 public static partial class NvPurgeSafetyPolicy
 {
     private static readonly char[] DangerousTokenChars =

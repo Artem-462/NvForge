@@ -6,9 +6,6 @@ public sealed record StartupTaskOperationResult(
     bool BlockedAdminRequired,
     string ErrorMessage);
 
-/// <summary>
-/// Manages the strictly opt-in Windows Scheduled Task for logon startup tuning.
-/// </summary>
 public interface IStartupTaskManager
 {
     Task<StartupTaskOperationResult> RegisterStartupTaskAsync(

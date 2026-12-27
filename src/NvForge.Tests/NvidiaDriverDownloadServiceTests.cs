@@ -344,6 +344,32 @@ public sealed class NvidiaDriverDownloadServiceTests : IDisposable
         Assert.False(File.Exists(result.TargetFilePath + ".part"));
     }
 
+    [Fact]
+    public async Task DownloadDriverAsync_RejectsWhenFreeDiskSpaceBelow2Gb()
+    {
+        using var http = new HttpClient(new AsyncStubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))));
+
+        var downloader = new NvidiaDriverDownloadService(
+            http,
+            _env,
+            new DiagnosticLogger(),
+            new FakeAuthenticodeVerifier(TrustedAuthenticodePublishers.NvidiaCorporation),
+            availableFreeSpaceProvider: _ => 500L * 1024 * 1024);
+
+        DriverDownloadResult dlResult = await downloader.DownloadDriverAsync(
+            CreateValidLookup() with
+            {
+                LatestVersion = "582.78",
+                DownloadUrl = "https://us.download.nvidia.com/Windows/582.78/582.78-desktop.exe",
+                SuggestedFileName = "582.78-desktop.exe"
+            },
+            isDryRun: false);
+
+        Assert.False(dlResult.Succeeded);
+        Assert.Contains("InsufficientDiskSpace", dlResult.ErrorMessage, StringComparison.Ordinal);
+    }
+
     private sealed class NeverEndingDelayStream : Stream
     {
         public override bool CanRead => true;

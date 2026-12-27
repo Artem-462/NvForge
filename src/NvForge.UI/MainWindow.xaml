@@ -368,7 +368,7 @@
                             </Grid>
                         </Button>
 
-                        <!-- Experimental Lab (Opt-In Gate) -->
+                        <!-- Experimental Lab -->
                         <Button Command="{Binding NavigateCommand}"
                                 CommandParameter="{x:Static vm:NavSection.ExperimentalLab}"
                                 Visibility="{Binding IsExperimentalLabEnabled, Converter={StaticResource BoolToVis}}"

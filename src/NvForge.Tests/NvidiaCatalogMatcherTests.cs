@@ -135,4 +135,22 @@ public sealed class NvidiaCatalogMatcherTests
         Assert.Equal(expected, status);
         Assert.Contains(latest, summary, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void MatchSeriesAndOs_PrefersWorkstationRulesAndRejectsArm64X64Fallback()
+    {
+        IReadOnlyList<NvidiaCatalogEntry> mixedSeries =
+        [
+            new(140, "GeForce RTX 50 Series"),
+            new(131, "GeForce RTX 40 Series"),
+            new(105, "Quadro RTX Series"),
+            new(130, "NVIDIA RTX Series")
+        ];
+        Assert.Equal(105, NvidiaCatalogMatcher.MatchSeries("NVIDIA Quadro RTX 5000", mixedSeries)?.Id);
+        Assert.Equal(130, NvidiaCatalogMatcher.MatchSeries("NVIDIA RTX 5000 Ada Generation", mixedSeries)?.Id);
+
+        var armWin11 = new WindowsSystemInfo { ProductName = "Windows 11 Pro", BuildNumber = 26100, IsWindows11 = true, OsArchitecture = "Arm64" };
+        IReadOnlyList<NvidiaCatalogEntry> x64OnlyOs = [new(57, "Windows 10 64-bit"), new(135, "Windows 11")];
+        Assert.Null(NvidiaCatalogMatcher.MatchOperatingSystem(armWin11, x64OnlyOs));
+    }
 }

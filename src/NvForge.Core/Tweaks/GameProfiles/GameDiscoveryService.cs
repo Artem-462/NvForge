@@ -5,10 +5,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tweaks.GameProfiles;
 
-/// <summary>
-/// Strictly read-only discovery of installed Steam, Epic Games, and user-added custom games.
-/// Performs zero network requests and handles missing launchers or corrupt manifests gracefully.
-/// </summary>
 public sealed class GameDiscoveryService
 {
     private const int MaxExeScanDepth = 4;
@@ -145,7 +141,7 @@ public sealed class GameDiscoveryService
             .ThenBy(g => g.ExecutableName, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        _logger.LogInfo("GameDiscovery", $"Discovered {result.Count} game(s) (read-only local scan).");
+        _logger.LogInfo("GameDiscovery", $"Found {result.Count} game(s).");
         return result;
     }
 

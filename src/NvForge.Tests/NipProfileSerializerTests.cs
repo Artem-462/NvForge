@@ -91,7 +91,7 @@ public sealed class NipProfileSerializerTests : IDisposable
     }
 
     [Fact]
-    public void Parse_XxeAndEntityExpansionPayloads_AreStrictlyRejected()
+    public void Parse_XxeAndEntityExpansionPayloads_AreRejected()
     {
         string secretFile = Path.Combine(_sandboxRoot, "secret.txt");
         File.WriteAllText(secretFile, "SENSITIVE_DATA");
@@ -228,5 +228,51 @@ public sealed class NipProfileSerializerTests : IDisposable
         Assert.Equal(120u, targetDrs.GetProfileSetting("witcher3.exe", NvApiDrsSettingIds.FrameRateLimiterV3)?.DwordValue);
         Assert.Equal(NvApiDrsSettingIds.AnisoSelectorUser, targetDrs.GetProfileSetting("witcher3.exe", NvApiDrsSettingIds.AnisoModeSelector)?.DwordValue);
         Assert.Equal(NvApiDrsSettingIds.AnisoLevel16x, targetDrs.GetProfileSetting("witcher3.exe", NvApiDrsSettingIds.AnisoModeLevel)?.DwordValue);
+    }
+
+    [Fact]
+    public void SerializeAndParse_SupportsUppercaseHexBinaryStringValueTypeAndGlobalBaseProfile()
+    {
+        var baseProfileDoc = new NipProfileDocument(
+            ProfileName: "Base Profile",
+            Executables: [],
+            Settings:
+            [
+                new NipProfileSettingEntry("rBAR - Size Limit", NvApiDrsSettingIds.RbarSizeLimit, 0u, NvApiDrsSettingIds.RbarSizeLimitDefaultBytes, NvApiDrsValueType.Binary),
+                new NipProfileSettingEntry("Custom Tag", 0x000F00BFu, 0u, null, NvApiDrsValueType.UnicodeString, "0x00001234")
+            ]);
+
+        string xml = NipProfileSerializer.Serialize(baseProfileDoc);
+        Assert.Contains("<SettingValue>0000004000000000</SettingValue>", xml, StringComparison.Ordinal);
+        Assert.Contains("<ValueType>String</ValueType>", xml, StringComparison.Ordinal);
+
+        NipParseResult parsed = NipProfileSerializer.Parse(xml);
+        Assert.True(parsed.IsValid, parsed.ErrorMessage);
+        Assert.Single(parsed.Profiles);
+        Assert.Empty(parsed.Profiles[0].Executables);
+        Assert.Equal(NvApiDrsSettingIds.RbarSizeLimitDefaultBytes, parsed.Profiles[0].Settings[0].BinaryValue);
+        Assert.Equal(NvApiDrsValueType.UnicodeString, parsed.Profiles[0].Settings[1].ValueType);
+        Assert.Equal("0x00001234", parsed.Profiles[0].Settings[1].StringValue);
+
+        string legacyBase64Xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <ArrayOfProfile>
+              <Profile>
+                <ProfileName>Legacy Base64</ProfileName>
+                <Executeables><string>legacy.exe</string></Executeables>
+                <Settings>
+                  <ProfileSetting>
+                    <SettingNameInfo>rBAR - Size Limit</SettingNameInfo>
+                    <SettingID>983295</SettingID>
+                    <SettingValue>AAAAQAAAAAA=</SettingValue>
+                    <ValueType>Binary</ValueType>
+                  </ProfileSetting>
+                </Settings>
+              </Profile>
+            </ArrayOfProfile>
+            """;
+        NipParseResult legacyParsed = NipProfileSerializer.Parse(legacyBase64Xml);
+        Assert.True(legacyParsed.IsValid, legacyParsed.ErrorMessage);
+        Assert.Equal(NvApiDrsSettingIds.RbarSizeLimitDefaultBytes, legacyParsed.Profiles[0].Settings[0].BinaryValue);
     }
 }

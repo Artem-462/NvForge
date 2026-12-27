@@ -1,8 +1,5 @@
 namespace NvForge.Core.Models;
 
-/// <summary>
-/// Supported NVIDIA GPU microarchitectures.
-/// </summary>
 public enum GpuArchitecture
 {
     Unknown = 0,
@@ -17,14 +14,8 @@ public enum GpuArchitecture
     Hopper = 9
 }
 
-/// <summary>
-/// Formatting helpers for <see cref="GpuArchitecture"/>.
-/// </summary>
 public static class GpuArchitectureExtensions
 {
-    /// <summary>
-    /// Returns a human-readable display name for the GPU architecture.
-    /// </summary>
     public static string ToDisplayName(this GpuArchitecture architecture) => architecture switch
     {
         GpuArchitecture.Kepler => "Kepler",

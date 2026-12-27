@@ -9,9 +9,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Experimental.Benchmarking;
 
-/// <summary>
-/// Validates user-supplied Intel PresentMon CLI binaries and executes Dry-Run-aware ETW frame-time captures.
-/// </summary>
 public sealed partial class PresentMonCaptureService
 {
     public const string OfficialReleasesUrl = "https://github.com/GameTechDev/PresentMon/releases";

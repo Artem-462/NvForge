@@ -3,10 +3,6 @@ using NvForge.Core.Models;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// Evaluates the detected NVIDIA GPU architecture, Windows version, and installed driver version
-/// to recommend an appropriate driver branch and determine whether the current driver is optimal.
-/// </summary>
 public static class DriverBranchAdvisor
 {
     public static DriverBranchRecommendation Advise(GpuInfo? gpu, WindowsSystemInfo windows)

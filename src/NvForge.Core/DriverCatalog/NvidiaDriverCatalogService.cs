@@ -17,10 +17,6 @@ public interface INvidiaDriverCatalogService
     Task<DriverLookupResult> LookupLatestDriverAsync(DriverLookupRequest request, CancellationToken cancellationToken = default);
 }
 
-/// <summary>
-/// Queries official NVIDIA driver catalog and AjaxDriverService endpoints on explicit user request,
-/// caches lookup lists for the session, and validates returned URLs against NvidiaDownloadSecurityPolicy.
-/// </summary>
 public sealed class NvidiaDriverCatalogService : INvidiaDriverCatalogService, IDisposable
 {
     private const string LogCategory = "DriverCatalog";

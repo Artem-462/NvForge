@@ -2,9 +2,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Experimental;
 
-/// <summary>
-/// Strictly read-only NVML GPU Health & Bottleneck Probe service.
-/// </summary>
 public sealed class NvmlTelemetryService : IDisposable
 {
     private readonly INvmlClient _nvmlClient;

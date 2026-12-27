@@ -18,9 +18,6 @@ public sealed record StartupGuardResult(
     string? ResetReason,
     string Message);
 
-/// <summary>
-/// 4-layer safety guard executed on <c>--startup</c> before applying any saved Power Limit or Fan Curve.
-/// </summary>
 public sealed class StartupSafetyGuard
 {
     public static readonly TimeSpan FanCurveStabilityWindow = TimeSpan.FromSeconds(45);
@@ -69,7 +66,7 @@ public sealed class StartupSafetyGuard
             return new StartupGuardResult(StartupGuardOutcome.NotEnabled, null, "Startup tuning is disabled.");
         }
 
-        // Layer 4: Emergency keyboard bypass (Left Ctrl / Left Shift held at logon).
+        // Emergency keyboard bypass (Left Ctrl / Left Shift held at logon).
         if (_keyBypassChecker.IsBypassKeyPressed())
         {
             _logger.LogInfo(
@@ -81,7 +78,7 @@ public sealed class StartupSafetyGuard
                 "Skipped startup tuning due to emergency bypass key.");
         }
 
-        // Layer 1: Leftover canary lock indicates a previous startup apply crashed/BSODed/froze.
+        // Leftover lock means a previous logon apply crashed or froze.
         if (_store.HasCanaryLock())
         {
             return await TripSafetyFuseAsync(
@@ -91,7 +88,7 @@ public sealed class StartupSafetyGuard
                 cancellationToken).ConfigureAwait(false);
         }
 
-        // Layer 2: Windows System Event Log check strictly newer than LastAppliedUtc.
+        // Check System Event Log for crashes newer than LastAppliedUtc.
         if (profile.LastAppliedUtc.HasValue)
         {
             IReadOnlyList<SystemCrashEventRecord> crashEvents =
@@ -121,7 +118,7 @@ public sealed class StartupSafetyGuard
             }
         }
 
-        // Layer 3: GPU identity and VBIOS bounds verification.
+        // Verify GPU PCI ID and VBIOS power bounds.
         GpuTuningCapabilities caps = await _tuningService.RefreshCapabilitiesAsync(ct: cancellationToken)
             .ConfigureAwait(false);
         if (!caps.IsNvmlAvailable || !caps.CapabilitiesSucceeded)

@@ -2,9 +2,6 @@ using System.ComponentModel;
 
 namespace NvForge.Core.Localization;
 
-/// <summary>
-/// Provides runtime multi-language string resolution backed by JSON locale files.
-/// </summary>
 public interface ILocalizationService : INotifyPropertyChanged
 {
     string CurrentLanguage { get; }

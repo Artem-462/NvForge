@@ -5,9 +5,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Experimental.Tuning;
 
-/// <summary>
-/// Atomically persists the opt-in startup tuning profile and crash-detection canary lock.
-/// </summary>
 public sealed class StartupTuningStore
 {
     public const string ProfileFileName = "startup_tuning.json";

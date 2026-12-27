@@ -4,9 +4,6 @@ using NvForge.Core.Models;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// Scans and safely cleans allowlisted NVIDIA and DirectX shader/installer caches without touching active driver binaries.
-/// </summary>
 public sealed class CacheCleanerService
 {
     private readonly IFileSystemOperator _fileSystem;
@@ -42,7 +39,7 @@ public sealed class CacheCleanerService
 
     private IReadOnlyList<CacheTargetInfo> ScanInternal(CancellationToken cancellationToken)
     {
-        _logger.LogInfo("CacheCleaner", "Scanning allowlisted shader and installer cache directories (read-only)...");
+        _logger.LogInfo("CacheCleaner", "Scanning shader and installer cache directories...");
 
         IReadOnlyList<CacheTargetDefinition> definitions = GetDefinitions();
         var results = new List<CacheTargetInfo>(definitions.Count);
@@ -188,7 +185,7 @@ public sealed class CacheCleanerService
 
             _logger.LogInfo(
                 "CacheCleaner",
-                $"[OK] Cleaned '{matchedDef.Path}': deleted {cleanup.DeletedFiles} file(s) ({ByteSizeFormatter.FormatDetailed(cleanup.FreedBytes)}), skipped {cleanup.SkippedFiles}.");
+                $"Cleaned '{matchedDef.Path}': deleted {cleanup.DeletedFiles} file(s) ({ByteSizeFormatter.FormatDetailed(cleanup.FreedBytes)}), skipped {cleanup.SkippedFiles}.");
 
             outcomes.Add(new CacheTargetCleanupOutcome(
                 matchedDef.Kind,

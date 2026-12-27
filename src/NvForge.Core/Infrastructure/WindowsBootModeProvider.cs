@@ -3,9 +3,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Queries Windows SM_CLEANBOOT via user32.dll to detect Safe Mode accurately.
-/// </summary>
 public sealed class WindowsBootModeProvider : IBootModeProvider
 {
     private const int SmCleanBoot = 67;

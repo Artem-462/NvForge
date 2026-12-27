@@ -13,9 +13,6 @@ public sealed record SystemCrashEventRecord(
     string ProviderName,
     DateTimeOffset TimeCreatedUtc);
 
-/// <summary>
-/// Strictly read-only reader for Windows System crash, BSOD, and GPU TDR events.
-/// </summary>
 public interface ISystemCrashEventReader
 {
     Task<IReadOnlyList<SystemCrashEventRecord>> ReadCrashEventsSinceAsync(

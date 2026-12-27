@@ -26,9 +26,6 @@ using Wpf.Ui.Appearance;
 
 namespace NvForge.UI;
 
-/// <summary>
-/// Application entry point configuring services, localization, and Fluent theming.
-/// </summary>
 public partial class App : Application
 {
     private const string SingleInstanceMutexName = @"Local\NvForge_SingleInstance";

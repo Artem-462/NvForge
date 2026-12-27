@@ -6,9 +6,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Launches user-requested processes, folders, and HTTPS links via Windows shell.
-/// </summary>
 public sealed class WindowsShellLauncher : IShellLauncher
 {
     private const string LogCategory = "ShellLauncher";
@@ -30,9 +27,7 @@ public sealed class WindowsShellLauncher : IShellLauncher
         _processStarter = processStarter ?? throw new ArgumentNullException(nameof(processStarter));
     }
 
-    /// <summary>
-    /// Formats process arguments into a Windows CommandLineToArgvW-compatible string for UseShellExecute = true.
-    /// </summary>
+    // Formats arguments for CommandLineToArgvW when UseShellExecute = true.
     public static string FormatShellArguments(IReadOnlyList<string>? arguments)
     {
         if (arguments is null || arguments.Count == 0)
@@ -54,9 +49,6 @@ public sealed class WindowsShellLauncher : IShellLauncher
         return parts.Count == 0 ? string.Empty : string.Join(' ', parts);
     }
 
-    /// <summary>
-    /// Builds a valid ProcessStartInfo without mixing UseShellExecute = true and ArgumentList.
-    /// </summary>
     public static ProcessStartInfo BuildProcessStartInfo(
         string fileName,
         IReadOnlyList<string>? arguments,

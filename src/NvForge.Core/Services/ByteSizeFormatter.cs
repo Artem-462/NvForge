@@ -2,9 +2,6 @@ using System.Globalization;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// Formats byte counts cleanly across B, KB, MB, and GB for cache and cleanup reporting.
-/// </summary>
 public static class ByteSizeFormatter
 {
     public static string FormatDetailed(long bytes)
@@ -36,9 +33,6 @@ public static class ByteSizeFormatter
         return string.Create(CultureInfo.InvariantCulture, $"{bytes} B");
     }
 
-    /// <summary>
-    /// Formats byte counts using decimal SI units (1 MB = 1,000,000 B) to match NVIDIA catalog file sizes.
-    /// </summary>
     public static string FormatDecimal(long bytes)
     {
         if (bytes <= 0)

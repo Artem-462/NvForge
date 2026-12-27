@@ -14,10 +14,6 @@ public sealed record FileNameValidationResult(
     string? ValidatedFileName = null,
     string? FailureReason = null);
 
-/// <summary>
-/// Enforces strict HTTPS-only NVIDIA host allowlists, redirect boundary checks,
-/// and path-traversal-safe installer filename validation.
-/// </summary>
 public static partial class NvidiaDownloadSecurityPolicy
 {
     [GeneratedRegex(@"^[a-z]{2}\.download\.nvidia\.com$", RegexOptions.IgnoreCase)]

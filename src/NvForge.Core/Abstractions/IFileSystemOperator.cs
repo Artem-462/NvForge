@@ -1,16 +1,10 @@
 namespace NvForge.Core.Abstractions;
 
-/// <summary>
-/// Read-only file count and total size statistics for a directory.
-/// </summary>
 public sealed record DirectoryScanStats(
     bool Exists,
     int FileCount,
     long TotalBytes);
 
-/// <summary>
-/// Summary of a safe directory cleanup pass, including locked-file skips.
-/// </summary>
 public sealed record DirectoryCleanupResult(
     int DeletedFiles,
     int SkippedFiles,
@@ -19,9 +13,6 @@ public sealed record DirectoryCleanupResult(
     IReadOnlyList<string> SkippedPaths,
     IReadOnlyList<string> ErrorMessages);
 
-/// <summary>
-/// Abstracts filesystem reads, writes, scans, and graceful locked-file-aware deletions.
-/// </summary>
 public interface IFileSystemOperator
 {
     bool DirectoryExists(string path);

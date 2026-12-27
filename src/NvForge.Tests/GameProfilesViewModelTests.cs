@@ -113,6 +113,60 @@ public sealed class GameProfilesViewModelTests : IDisposable
         Assert.False(vm.IsBusy);
     }
 
+    [Fact]
+    public async Task RapidSelectionChanges_DoNotThrowObjectDisposedException()
+    {
+        var env = new SandboxEnvironmentPathProvider(_tempRoot);
+        Directory.CreateDirectory(env.LocalAppData);
+        Directory.CreateDirectory(env.TempDirectory);
+
+        LocalizationService loc = CreateRepoLocalizationService();
+        var logger = new DiagnosticLogger();
+        var fs = new WindowsFileSystemOperator();
+        var reg = new FakeRegistryOperator();
+        var drs = new SlowDrsClient(delayMs: 30);
+        var discovery = new GameDiscoveryService(reg, fs, env, logger);
+        var profiles = new GameProfileService(drs, new TweakSnapshotService(fs, env, logger), logger);
+
+        for (int i = 0; i < 6; i++)
+        {
+            discovery.AddCustomGame(Path.Combine(_tempRoot, $"game{i}.exe"), $"Game {i}");
+        }
+
+        using var vm = new GameProfilesViewModel(discovery, profiles, fs, loc, logger);
+        await vm.ScanGamesCommand.ExecuteAsync(null);
+        Assert.Equal(6, vm.FilteredGames.Count);
+
+        for (int i = 0; i < 20; i++)
+        {
+            vm.SelectedGame = vm.FilteredGames[i % vm.FilteredGames.Count];
+        }
+
+        await Task.Delay(120);
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("ObjectDisposedException", StringComparison.Ordinal));
+    }
+
+    private sealed class SlowDrsClient(int delayMs) : INvApiDrsClient
+    {
+        public NvApiDrsAvailability ProbeAvailability() => new(true, "OK", "Mock");
+        public IReadOnlyDictionary<uint, NvApiDrsSettingReadResult> ReadBaseProfileDwordSettings(IReadOnlyCollection<uint> settingIds) =>
+            new Dictionary<uint, NvApiDrsSettingReadResult>();
+        public NvApiDrsOperationResult WriteBaseProfileDwordSettings(IReadOnlyDictionary<uint, uint> settingsToSet, IReadOnlyCollection<uint> settingsToRestoreDefault) =>
+            new(true, 0, "OK");
+        public NvApiDrsProfileSnapshot ReadProfileByApplication(string executableName, IReadOnlyCollection<uint> settingIdsToQuery)
+        {
+            Thread.Sleep(delayMs);
+            return new(false, string.Empty, false, [], new Dictionary<uint, NvApiDrsProfileSettingValue>(), -166, string.Empty);
+        }
+        public NvApiDrsProfileSnapshot ReadProfileByName(string profileName, IReadOnlyCollection<uint> settingIdsToQuery) =>
+            new(false, string.Empty, false, [], new Dictionary<uint, NvApiDrsProfileSettingValue>(), -163, string.Empty);
+        public IReadOnlyDictionary<string, NvApiDrsAppProfileSummary> QueryApplicationProfileSummaries(IReadOnlyCollection<string> executableNames, IReadOnlyCollection<uint> trackedSettingIds) =>
+            new Dictionary<string, NvApiDrsAppProfileSummary>();
+        public IReadOnlyList<string> EnumerateProfileNames(int maxCount = 5000) => [];
+        public NvApiDrsOperationResult WriteProfileSettings(NvApiDrsProfileWriteRequest request) => new(true, 0, "OK");
+        public NvApiDrsOperationResult ResetProfileToGlobal(string executableName, string? profileName, IReadOnlyCollection<uint> settingIdsToDelete) => new(true, 0, "OK");
+    }
+
     private static LocalizationService CreateRepoLocalizationService()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

@@ -35,15 +35,10 @@ public sealed class DiagnosticLogger : IDiagnosticLogger
         }
     }
 
-    /// <summary>
-    /// Raised after each log entry is appended. Always invoked outside <c>_syncRoot</c>
-    /// so subscribers cannot deadlock if they re-enter the logger.
-    /// </summary>
+    // Invoked outside _syncRoot so subscribers cannot deadlock if they re-enter the logger.
     public event EventHandler<DiagnosticLogEntry>? EntryLogged;
 
-    /// <summary>
-    /// Raised after entries are cleared. Always invoked outside <c>_syncRoot</c>.
-    /// </summary>
+    // Invoked outside _syncRoot so subscribers cannot deadlock if they re-enter the logger.
     public event EventHandler? LogsCleared;
 
     public void LogInfo(string category, string message) =>

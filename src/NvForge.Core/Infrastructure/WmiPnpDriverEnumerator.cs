@@ -6,10 +6,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Queries WMI Win32_PnPSignedDriver safely (resilient when Winmgmt is stopped in Safe Mode)
-/// and provides language-independent parsing for pnputil.exe /enum-drivers output.
-/// </summary>
 public sealed partial class WmiPnpDriverEnumerator : IPnpDriverEnumerator
 {
     private static readonly Dictionary<string, string> ClassGuidToCanonicalName = new(StringComparer.OrdinalIgnoreCase)
@@ -57,10 +53,7 @@ public sealed partial class WmiPnpDriverEnumerator : IPnpDriverEnumerator
         return Task.Run(() => EnumerateInternal(cancellationToken), cancellationToken);
     }
 
-    /// <summary>
-    /// Parses pnputil.exe /enum-drivers output across both English and localized Windows installations
-    /// using invariant oem*.inf filenames, Class GUIDs, and structural field order.
-    /// </summary>
+    // Parses pnputil /enum-drivers across locales using oem*.inf, Class GUID, and field order.
     public static IReadOnlyList<PnpDriverPackageInfo> ParsePnpUtilEnumDriversOutput(string? output)
     {
         if (string.IsNullOrWhiteSpace(output))

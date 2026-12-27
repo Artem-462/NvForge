@@ -1,8 +1,5 @@
 namespace NvForge.Core.Tweaks;
 
-/// <summary>
-/// Verified NVAPI Driver Settings (DRS) setting identifiers and DWORD/binary values.
-/// </summary>
 public static class NvApiDrsSettingIds
 {
     // Global & shared settings
@@ -61,9 +58,7 @@ public static class NvApiDrsSettingIds
     public const uint RbarDisabled = 0x00000000u;
     public const uint RbarEnabled = 0x00000001u;
 
-    /// <summary>
-    /// Standard 1 GiB 64-bit little-endian size limit used for per-game Resizable BAR profiles.
-    /// </summary>
+    // 1 GiB 64-bit little-endian size limit used for per-game Resizable BAR profiles.
     public static byte[] RbarSizeLimitDefaultBytes => [0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00];
 
     public static IReadOnlyList<uint> AuxiliaryLowLatencyIds { get; } =

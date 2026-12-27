@@ -4,9 +4,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Defensive P/Invoke wrapper over nvapi64.dll using nvapi_QueryInterface for Driver Settings (DRS) management.
-/// </summary>
 public sealed class NativeNvApiDrsClient : INvApiDrsClient, IDisposable
 {
     private const uint NvApiIdInitialize = 0x0150E828u;

@@ -4,9 +4,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Inspects, stops, and deletes Windows services via read-only WMI and structured sc.exe calls.
-/// </summary>
 public sealed partial class WindowsServiceOperator : IServiceOperator
 {
     private readonly ISystemCommandRunner _commandRunner;

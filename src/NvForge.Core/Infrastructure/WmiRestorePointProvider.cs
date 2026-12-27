@@ -4,9 +4,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Creates Windows System Restore Points via WMI root\default SystemRestore.
-/// </summary>
 public sealed class WmiRestorePointProvider : IRestorePointProvider
 {
     private const uint RestorePointTypeModifySettings = 12;

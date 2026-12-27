@@ -6,10 +6,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Reads BSOD (1001), Kernel-Power dirty shutdown (41), and Display TDR (4101) events
-/// from the Windows System log in read-only mode via wevtutil.exe.
-/// </summary>
 public sealed class SystemCrashEventReader : ISystemCrashEventReader
 {
     private const string EventQueryFilter = "/q:*[System[(EventID=1001 or EventID=41 or EventID=4101)]]";

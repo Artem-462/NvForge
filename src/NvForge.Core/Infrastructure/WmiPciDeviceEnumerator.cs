@@ -3,9 +3,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Read-only WMI enumerator for PCI display devices.
-/// </summary>
 public sealed class WmiPciDeviceEnumerator : IPciDeviceEnumerator
 {
     public Task<IReadOnlyList<PciDisplayDeviceInfo>> EnumerateDisplayDevicesAsync(

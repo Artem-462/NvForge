@@ -1,8 +1,5 @@
 namespace NvForge.Core.Models;
 
-/// <summary>
-/// Severity level for diagnostic log entries.
-/// </summary>
 public enum DiagnosticLogLevel
 {
     Info = 0,
@@ -10,9 +7,6 @@ public enum DiagnosticLogLevel
     Error = 2
 }
 
-/// <summary>
-/// Immutable log entry recorded during read-only diagnostic operations.
-/// </summary>
 public sealed record DiagnosticLogEntry(
     DateTime TimestampUtc,
     DiagnosticLogLevel Level,

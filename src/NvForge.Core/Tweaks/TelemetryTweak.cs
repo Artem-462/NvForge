@@ -4,9 +4,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tweaks;
 
-/// <summary>
-/// Manages NVIDIA telemetry opt-out preference, NvTelemetryContainer service, and allowlisted NvTmRep*/NvTmMon* scheduled tasks.
-/// </summary>
 public sealed class TelemetryTweak
 {
     public const string NvCplClientPath = @"SOFTWARE\NVIDIA Corporation\NvControlPanel2\Client";
@@ -143,7 +140,7 @@ public sealed class TelemetryTweak
             else
             {
                 _registry.SetDwordValue(RegistryHiveKind.LocalMachine, NvCplClientPath, OptInOrOutValueName, targetRegValue);
-                _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Set {OptInOrOutValueName} = {targetRegValue}.");
+                _logger.LogInfo("SafeTweaks.Telemetry", $"Set {OptInOrOutValueName} = {targetRegValue}.");
             }
         }
 
@@ -174,7 +171,7 @@ public sealed class TelemetryTweak
                 {
                     _logger.LogInfo(
                         "SafeTweaks.Telemetry",
-                        $"[OK] {(desiredEnabled ? "Enabled" : "Disabled")} scheduled task '{task.TaskPath}'.");
+                        $"{(desiredEnabled ? "Enabled" : "Disabled")} scheduled task '{task.TaskPath}'.");
                 }
                 else
                 {
@@ -205,7 +202,7 @@ public sealed class TelemetryTweak
                         bool configured = await _services.SetServiceStartModeAsync(TelemetryServiceName, "Disabled", cancellationToken).ConfigureAwait(false);
                         if (stopped && configured)
                         {
-                            _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Stopped and disabled service '{TelemetryServiceName}'.");
+                            _logger.LogInfo("SafeTweaks.Telemetry", $"Stopped and disabled service '{TelemetryServiceName}'.");
                         }
                         else
                         {
@@ -232,7 +229,7 @@ public sealed class TelemetryTweak
                         bool configured = await _services.SetServiceStartModeAsync(TelemetryServiceName, "Auto", cancellationToken).ConfigureAwait(false);
                         if (configured)
                         {
-                            _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Restored service '{TelemetryServiceName}' start mode to Auto.");
+                            _logger.LogInfo("SafeTweaks.Telemetry", $"Restored service '{TelemetryServiceName}' start mode to Auto.");
                         }
                         else
                         {
@@ -277,12 +274,12 @@ public sealed class TelemetryTweak
             else if (baseline.OriginalTelemetryOptInOrOut.HasValue)
             {
                 _registry.SetDwordValue(RegistryHiveKind.LocalMachine, NvCplClientPath, OptInOrOutValueName, baseline.OriginalTelemetryOptInOrOut.Value);
-                _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Restored {OptInOrOutValueName} = {baseline.OriginalTelemetryOptInOrOut.Value}.");
+                _logger.LogInfo("SafeTweaks.Telemetry", $"Restored {OptInOrOutValueName} = {baseline.OriginalTelemetryOptInOrOut.Value}.");
             }
             else
             {
                 _registry.DeleteValue(RegistryHiveKind.LocalMachine, NvCplClientPath, OptInOrOutValueName);
-                _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Deleted {OptInOrOutValueName} to restore baseline.");
+                _logger.LogInfo("SafeTweaks.Telemetry", $"Deleted {OptInOrOutValueName} to restore baseline.");
             }
         }
 
@@ -315,7 +312,7 @@ public sealed class TelemetryTweak
                     bool ok = await _tasks.SetTaskEnabledAsync(taskEntry.TaskPath, desiredEnabled, cancellationToken).ConfigureAwait(false);
                     if (ok)
                     {
-                        _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Restored task '{taskEntry.TaskPath}' enabled={desiredEnabled}.");
+                        _logger.LogInfo("SafeTweaks.Telemetry", $"Restored task '{taskEntry.TaskPath}' enabled={desiredEnabled}.");
                     }
                     else
                     {
@@ -351,7 +348,7 @@ public sealed class TelemetryTweak
 
                 if (configured && started)
                 {
-                    _logger.LogInfo("SafeTweaks.Telemetry", $"[OK] Restored service '{TelemetryServiceName}' ({targetStartMode}).");
+                    _logger.LogInfo("SafeTweaks.Telemetry", $"Restored service '{TelemetryServiceName}' ({targetStartMode}).");
                 }
                 else
                 {

@@ -123,7 +123,7 @@
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="24,0,24,24">
             <Grid>
 
-                <!-- ==================== TAB A: NVPURGE ==================== -->
+                <!-- Tab A: NvPurge -->
                 <StackPanel Visibility="{Binding IsNvPurgeTab, Converter={StaticResource BoolToVis}}">
 
                     <ui:Card Margin="0,0,0,14">
@@ -690,7 +690,7 @@
                     </Grid>
                 </StackPanel>
 
-                <!-- ==================== TAB B: CLEAN INSTALLER STRIPPER ==================== -->
+                <!-- Tab B: Clean Driver Installer -->
                 <StackPanel Visibility="{Binding IsCleanInstallerTab, Converter={StaticResource BoolToVis}}">
 
                     <!-- Official NVIDIA Driver Finder & Direct Downloader -->
@@ -1357,7 +1357,7 @@
                     </ui:Card>
                 </StackPanel>
 
-                <!-- ==================== TAB C: SAFE CACHE CLEANER ==================== -->
+                <!-- Tab C: Cache Cleaner -->
                 <StackPanel Visibility="{Binding IsCacheCleanerTab, Converter={StaticResource BoolToVis}}">
                     <ui:Card Margin="0,0,0,14">
                         <Grid>

@@ -4,9 +4,6 @@ using System.Text.Json;
 
 namespace NvForge.Core.Localization;
 
-/// <summary>
-/// Runtime JSON-backed localization engine with automatic fallback to English (<c>en.json</c>).
-/// </summary>
 public sealed class LocalizationService : ILocalizationService
 {
     private static readonly string[] DefaultSupportedLanguages = ["en", "ru", "uk"];

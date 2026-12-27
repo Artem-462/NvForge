@@ -1,5 +1,6 @@
 using NvForge.Core.Abstractions;
 using NvForge.Core.Experimental.Tuning;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Tests.TestDoubles;
@@ -350,6 +351,22 @@ public sealed class GpuTuningTests
         Assert.Contains(nameof(FanCurvePointViewModel.IsSafetyFloorRaised), notified);
         Assert.Contains(nameof(FanCurvePointViewModel.TooltipText), notified);
         Assert.Contains("floor: 65%", point.TooltipText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NativeNvmlClient_DoubleDisposeAndPostDisposeCallsReturnCleanly()
+    {
+        var nvml = new NativeNvmlClient();
+        nvml.Dispose();
+        nvml.Dispose();
+
+        NvmlAvailability nvmlAvail = nvml.ProbeAvailability();
+        Assert.False(nvmlAvail.IsAvailable);
+        Assert.False(nvml.ReadPrimaryGpuSample().Succeeded);
+        Assert.False(nvml.ReadTuningCapabilities().Succeeded);
+        Assert.False(nvml.SetPowerManagementLimit(100_000).Succeeded);
+        Assert.False(nvml.SetFanSpeedPercent(0, 50).Succeeded);
+        Assert.False(nvml.SetDefaultFanSpeed(0).Succeeded);
     }
 
     private sealed class MockTuningNvmlClient(

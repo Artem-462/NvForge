@@ -8,9 +8,6 @@ public sealed record SparklineGeometry(
     double ScaleMin,
     double ScaleMax);
 
-/// <summary>
-/// Fixed-capacity ring buffer storing recent telemetry samples and normalizing them into canvas coordinates.
-/// </summary>
 public sealed class TelemetryHistoryBuffer
 {
     private readonly double[] _buffer;

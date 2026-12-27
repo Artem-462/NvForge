@@ -1,8 +1,5 @@
 namespace NvForge.Core.Experimental.Benchmarking;
 
-/// <summary>
-/// Compares Run A (Baseline) against Run B (After Tweak) using a +/-3% noise threshold and sample-validity checks.
-/// </summary>
 public static class TweakVerdictEvaluator
 {
     public const int MinimumRecommendedFrames = 300;

@@ -1,8 +1,5 @@
 namespace NvForge.Core.Experimental.Tuning;
 
-/// <summary>
-/// Stable identifiers stored in <see cref="StartupTuningProfile.AutoResetReason"/> when the safety guard trips.
-/// </summary>
 public static class StartupAutoResetReasons
 {
     public const string PendingLockFound = "PendingLockFound";
@@ -13,9 +10,6 @@ public static class StartupAutoResetReasons
     public const string PowerLimitOutOfBounds = "PowerLimitOutOfBounds";
 }
 
-/// <summary>
-/// Persisted opt-in profile applied at Windows logon via <c>--startup</c>.
-/// </summary>
 public sealed record StartupTuningProfile
 {
     public int SchemaVersion { get; init; } = 1;

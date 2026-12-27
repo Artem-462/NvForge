@@ -4,9 +4,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tweaks;
 
-/// <summary>
-/// Manages Hardware-Accelerated GPU Scheduling (HAGS) via HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\HwSchMode.
-/// </summary>
 public sealed class HagsTweak
 {
     public const string GraphicsDriversPath = @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
@@ -56,7 +53,7 @@ public sealed class HagsTweak
         }
 
         _registry.SetDwordValue(RegistryHiveKind.LocalMachine, GraphicsDriversPath, HwSchModeValueName, desired);
-        _logger.LogInfo("SafeTweaks.HAGS", $"[OK] Set {HwSchModeValueName} = {desired}.");
+        _logger.LogInfo("SafeTweaks.HAGS", $"Set {HwSchModeValueName} = {desired}.");
         return true;
     }
 
@@ -81,12 +78,12 @@ public sealed class HagsTweak
         if (originalHwSchMode.HasValue)
         {
             _registry.SetDwordValue(RegistryHiveKind.LocalMachine, GraphicsDriversPath, HwSchModeValueName, originalHwSchMode.Value);
-            _logger.LogInfo("SafeTweaks.HAGS", $"[OK] Restored {HwSchModeValueName} = {originalHwSchMode.Value}.");
+            _logger.LogInfo("SafeTweaks.HAGS", $"Restored {HwSchModeValueName} = {originalHwSchMode.Value}.");
         }
         else
         {
             _registry.DeleteValue(RegistryHiveKind.LocalMachine, GraphicsDriversPath, HwSchModeValueName);
-            _logger.LogInfo("SafeTweaks.HAGS", $"[OK] Deleted {HwSchModeValueName} to restore baseline.");
+            _logger.LogInfo("SafeTweaks.HAGS", $"Deleted {HwSchModeValueName} to restore baseline.");
         }
 
         return true;

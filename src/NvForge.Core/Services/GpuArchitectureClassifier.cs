@@ -4,9 +4,6 @@ using NvForge.Core.Models;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// Infers NVIDIA GPU microarchitecture from PCI Device IDs with model-name fallback.
-/// </summary>
 public static partial class GpuArchitectureClassifier
 {
     public static GpuArchitecture Classify(string? pciDeviceIdHex, string? modelName)

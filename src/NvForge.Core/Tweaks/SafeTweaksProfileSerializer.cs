@@ -2,9 +2,6 @@ using System.Text.Json;
 
 namespace NvForge.Core.Tweaks;
 
-/// <summary>
-/// Exports and strictly validates shareable Safe Tweaks JSON configuration profiles.
-/// </summary>
 public static class SafeTweaksProfileSerializer
 {
     private static readonly JsonSerializerOptions JsonOptions = new()

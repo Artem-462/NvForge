@@ -5,9 +5,6 @@ using NvForge.Core.Models;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// Loads and saves lightweight NvForge user preferences in %LOCALAPPDATA%\NvForge\settings.json.
-/// </summary>
 public sealed class AppSettingsService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()

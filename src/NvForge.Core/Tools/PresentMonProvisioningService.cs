@@ -11,10 +11,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tools;
 
-/// <summary>
-/// Downloads the latest official standalone Intel PresentMon x64 executable from GitHub Releases
-/// with strict host allowlisting, redirect checking, and SHA-256 verification.
-/// </summary>
 public sealed partial class PresentMonProvisioningService : IPresentMonProvisioningService
 {
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/GameTechDev/PresentMon/releases/latest";

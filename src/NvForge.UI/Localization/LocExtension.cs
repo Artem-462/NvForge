@@ -3,9 +3,6 @@ using System.Windows.Markup;
 
 namespace NvForge.UI.Localization;
 
-/// <summary>
-/// XAML markup extension binding directly to <see cref="LocalizationHolder.Instance"/> for instant runtime language updates.
-/// </summary>
 [MarkupExtensionReturnType(typeof(BindingExpression))]
 public sealed class LocExtension : MarkupExtension
 {

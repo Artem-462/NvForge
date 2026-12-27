@@ -1,8 +1,5 @@
 namespace NvForge.Core.Experimental;
 
-/// <summary>
-/// Classifies PCIe Gen/Width health, distinguishing normal idle Gen1/Gen2 power-saving from real lane-width bottlenecks.
-/// </summary>
 public static class PcieLinkHealthEvaluator
 {
     private const uint HighLoadThresholdPercent = 35;

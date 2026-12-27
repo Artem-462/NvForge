@@ -3,9 +3,6 @@ using System.Text;
 
 namespace NvForge.Core.Experimental.Benchmarking;
 
-/// <summary>
-/// Formats A/B PresentMon comparisons as Markdown tables.
-/// </summary>
 public static class BenchmarkReportFormatter
 {
     public static string ToMarkdown(BenchmarkComparisonResult comparison)

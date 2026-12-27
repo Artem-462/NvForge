@@ -5,9 +5,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Experimental.Benchmarking;
 
-/// <summary>
-/// Streams and parses Intel PresentMon v1.x and v2.x CSV files with case-insensitive header matching.
-/// </summary>
 public sealed class PresentMonCsvParser
 {
     public const long MaxFileSizeBytes = 256L * 1024 * 1024;

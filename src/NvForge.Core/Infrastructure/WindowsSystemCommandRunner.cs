@@ -4,9 +4,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Runs OS commands via ProcessStartInfo with timeout and bounded redirected stdout/stderr capture.
-/// </summary>
 public sealed class WindowsSystemCommandRunner : ISystemCommandRunner
 {
     public const int MaxOutputBytesPerStream = 16 * 1024 * 1024;

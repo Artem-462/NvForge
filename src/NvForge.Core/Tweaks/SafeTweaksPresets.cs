@@ -5,9 +5,7 @@ namespace NvForge.Core.Tweaks;
 
 public static class SafeTweaksPresets
 {
-    /// <summary>
-    /// Returns true for NVIDIA architectures whose official driver INF enables PCIe MSI Mode by default.
-    /// </summary>
+    // True for architectures whose driver INF enables PCIe MSI Mode by default.
     public static bool IsDriverDefaultMsiEnabled(GpuArchitecture architecture) =>
         architecture is GpuArchitecture.Turing or
                         GpuArchitecture.Ampere or

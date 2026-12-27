@@ -2,14 +2,8 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Experimental.Tuning;
 
-/// <summary>
-/// A single temperature-to-fan-speed control point for the software fan curve.
-/// </summary>
 public sealed record FanCurvePoint(int TemperatureC, int FanSpeedPercent);
 
-/// <summary>
-/// Built-in safe tuning presets that populate UI controls without auto-applying.
-/// </summary>
 public enum GpuTuningPresetId
 {
     HardwareDefaultAuto = 0,
@@ -17,9 +11,6 @@ public enum GpuTuningPresetId
     MaxCooling = 2
 }
 
-/// <summary>
-/// Definition of a curated tuning preset.
-/// </summary>
 public sealed record GpuTuningPreset(
     GpuTuningPresetId Id,
     string NameKey,
@@ -28,9 +19,6 @@ public sealed record GpuTuningPreset(
     int HysteresisC,
     IReadOnlyList<FanCurvePoint> CurvePoints);
 
-/// <summary>
-/// Snapshot of GPU tuning capabilities derived from read-only NVML queries.
-/// </summary>
 public sealed record GpuTuningCapabilities(
     bool IsNvmlAvailable,
     bool CapabilitiesSucceeded,
@@ -56,17 +44,11 @@ public sealed record GpuTuningCapabilities(
     string FanControlUnsupportedReasonKey,
     string? PciDeviceId = null);
 
-/// <summary>
-/// Result of validating and normalizing a user-supplied fan curve.
-/// </summary>
 public sealed record FanCurveValidationResult(
     bool IsValid,
     string ErrorLocalizationKey,
     IReadOnlyList<FanCurvePoint> NormalizedPoints);
 
-/// <summary>
-/// Mutable-by-replacement state tracking hysteresis and ramp-down smoothing across ticks.
-/// </summary>
 public sealed record FanCurveHysteresisState(
     int? LastAppliedFanPercent,
     int? HoldAnchorTempC,
@@ -75,9 +57,6 @@ public sealed record FanCurveHysteresisState(
     public static readonly FanCurveHysteresisState Initial = new(null, null, false);
 }
 
-/// <summary>
-/// Result of evaluating a fan curve against a single GPU temperature reading.
-/// </summary>
 public sealed record FanCurveEvaluationResult(
     int InputTemperatureC,
     int RawCurveFanPercent,
@@ -88,9 +67,6 @@ public sealed record FanCurveEvaluationResult(
     bool HysteresisHeld,
     int EffectiveEmergencyThresholdC);
 
-/// <summary>
-/// Outcome of a tuning command (apply power limit, start fan curve, restore defaults).
-/// </summary>
 public sealed record TuningActionResult(
     bool Succeeded,
     bool WasDryRun,
@@ -100,9 +76,6 @@ public sealed record TuningActionResult(
     object[] MessageArgs,
     string TechnicalDetail);
 
-/// <summary>
-/// Current state of the software fan curve watchdog loop.
-/// </summary>
 public sealed record FanCurveLoopState(
     bool IsRunning,
     bool IsDryRunSimulation,

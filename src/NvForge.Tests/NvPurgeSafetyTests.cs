@@ -596,6 +596,29 @@ public sealed class NvPurgeSafetyTests : IDisposable
         Assert.Equal(BitLockerProtectionState.Unknown, statusUnknown.ProtectionState);
     }
 
+    [Fact]
+    public void NvPurgeSafetyPolicy_RejectsEmptyOrRelativeEnvironmentRoots()
+    {
+        var badEnv = new BadEnvironmentPathProvider();
+        IReadOnlyList<(string DirectoryPath, bool RequiresAdmin)> dirs =
+            NvPurgeSafetyPolicy.GetAllowedDirectories(badEnv);
+
+        Assert.Empty(dirs);
+    }
+
+    private sealed class BadEnvironmentPathProvider : IEnvironmentPathProvider
+    {
+        public string ProgramFiles => "";
+        public string ProgramFilesX86 => "   ";
+        public string ProgramData => "relative\\path";
+        public string LocalAppData => @"\\server\share";
+        public string SystemDriveRoot => "";
+        public string TempDirectory => "";
+        public string NvForgeBackupsDirectory => "";
+        public string SystemRoot => "";
+        public string PathEnvironmentVariable => "";
+    }
+
     private NvPurgePlan CreateValidSandboxPlan(
         FakeRegistryOperator regOp,
         FakeServiceOperator svcOp,

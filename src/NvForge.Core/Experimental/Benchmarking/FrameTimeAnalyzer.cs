@@ -1,8 +1,5 @@
 namespace NvForge.Core.Experimental.Benchmarking;
 
-/// <summary>
-/// Computes accurate frame-time and FPS percentile statistics without averaging per-frame FPS.
-/// </summary>
 public static class FrameTimeAnalyzer
 {
     public static FrameTimeMetrics Analyze(IReadOnlyList<double> frameTimesMs, double? explicitDurationSeconds = null)
@@ -84,9 +81,6 @@ public static class FrameTimeAnalyzer
             StutterPercent: stutterPercent);
     }
 
-    /// <summary>
-    /// Computes deterministic linear-interpolation percentile on an ascending sorted array.
-    /// </summary>
     public static double CalculatePercentile(double[] sortedAscending, double percentile)
     {
         ArgumentNullException.ThrowIfNull(sortedAscending);

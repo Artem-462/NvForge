@@ -57,9 +57,6 @@ public sealed partial class GameListItemViewModel : ObservableObject
     }
 }
 
-/// <summary>
-/// ViewModel for per-game NVAPI DRS profiles and NVIDIA Profile Inspector .nip import/export.
-/// </summary>
 public sealed partial class GameProfilesViewModel : ObservableObject, IDisposable
 {
     private readonly GameDiscoveryService _discoveryService;

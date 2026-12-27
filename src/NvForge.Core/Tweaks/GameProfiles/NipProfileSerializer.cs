@@ -6,10 +6,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Tweaks.GameProfiles;
 
-/// <summary>
-/// Secure XML serializer and parser for NVIDIA Profile Inspector (.nip) files.
-/// Blocks DTDs, XXE external entities, XML bombs, oversized files, and invalid executable paths.
-/// </summary>
 public static class NipProfileSerializer
 {
     public const int MaxNipFileBytes = 2 * 1024 * 1024;

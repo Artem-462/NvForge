@@ -12,10 +12,7 @@ public sealed record AppUpdateUrlValidationResult(
     Uri? ValidatedUri = null,
     string? FailureReason = null);
 
-/// <summary>
-/// Queries the official NvForge GitHub Releases API only when invoked explicitly by the user.
-/// Enforces HTTPS host validation, rate-limit handling, and semantic version comparison.
-/// </summary>
+// Compares SemVer strings ignoring leading v and +metadata; returns <0, 0, or >0.
 public sealed class AppUpdateService : IAppUpdateService
 {
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/Artem-462/NvForge/releases/latest";
@@ -72,10 +69,7 @@ public sealed class AppUpdateService : IAppUpdateService
     public static AppUpdateUrlValidationResult ValidateReleasePageUrl(string? url) =>
         ValidateHttpsHostAndPrefix(url, AllowedReleaseHost, AllowedReleasePathPrefix, "release page");
 
-    /// <summary>
-    /// Compares two semantic version strings (ignoring leading 'v' and '+metadata' suffixes).
-    /// Returns negative if left &lt; right, zero if equal, positive if left &gt; right.
-    /// </summary>
+    // Compares SemVer strings ignoring leading v and +metadata; returns <0, 0, or >0.
     public static int CompareSemanticVersions(string? leftVersion, string? rightVersion)
     {
         ParsedVersion left = ParseVersion(leftVersion);

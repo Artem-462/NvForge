@@ -8,9 +8,6 @@ using NvForge.Core.Models;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// Performs strictly read-only hardware and Windows readiness diagnostics via WMI, DXGI, and HKLM registry queries.
-/// </summary>
 public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticService
 {
     private const uint NvidiaVendorId = 0x10DE;
@@ -77,7 +74,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
 
     private IReadOnlyList<DxgiAdapterRecord> ProbeDxgiAdapters()
     {
-        _logger.LogInfo("GPU", "Probing display adapters via DXGI (read-only)...");
+        _logger.LogInfo("GPU", "Probing display adapters via DXGI...");
         IReadOnlyList<DxgiAdapterRecord> adapters = DxgiAdapterProbe.EnumerateHardwareAdapters();
         _logger.LogInfo("GPU", $"DXGI enumerated {adapters.Count} hardware display adapter(s).");
         return adapters;
@@ -86,7 +83,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
     private List<WmiVideoControllerRecord> QueryWmiVideoControllers(CancellationToken cancellationToken)
     {
         var results = new List<WmiVideoControllerRecord>();
-        _logger.LogInfo("GPU", "Querying WMI Win32_VideoController (read-only)...");
+        _logger.LogInfo("GPU", "Querying WMI Win32_VideoController...");
 
         try
         {
@@ -142,7 +139,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
     private Dictionary<string, ulong> ReadRegistryVramMap()
     {
         var map = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
-        _logger.LogInfo("GPU", $@"Reading display class VRAM metadata from HKLM\{DisplayClassRegistryPath} (read-only)...");
+        _logger.LogInfo("GPU", $@"Reading display class VRAM metadata from HKLM\{DisplayClassRegistryPath}...");
 
         try
         {
@@ -348,7 +345,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
 
     private WindowsSystemInfo ReadWindowsSystemInfo()
     {
-        _logger.LogInfo("Windows", $@"Reading OS build metadata from HKLM\{WindowsCurrentVersionPath} (read-only)...");
+        _logger.LogInfo("Windows", $@"Reading OS build metadata from HKLM\{WindowsCurrentVersionPath}...");
 
         string productName = "Windows";
         string displayVersion = "Unknown";
@@ -434,7 +431,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
 
     private (HagsStatus Status, int? RawValue) CheckHagsStatus(WindowsSystemInfo windowsInfo)
     {
-        _logger.LogInfo("HAGS", $@"Checked HKLM\{GraphicsDriversRegistryPath}\HwSchMode (read-only)...");
+        _logger.LogInfo("HAGS", $@"Checked HKLM\{GraphicsDriversRegistryPath}\HwSchMode...");
 
         if (windowsInfo.BuildNumber > 0 && windowsInfo.BuildNumber < 19041)
         {
@@ -504,7 +501,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
             return (ResizableBarStatus.Unknown, null, "PCI device path unavailable", "ReBar_Reason_PciPathUnavailable", string.Empty);
         }
 
-        _logger.LogInfo("ReBAR", "Inspecting PCI device memory address ranges via WMI Win32_DeviceMemoryAddress (read-only)...");
+        _logger.LogInfo("ReBAR", "Inspecting PCI device memory address ranges via WMI Win32_DeviceMemoryAddress...");
 
         try
         {

@@ -2,9 +2,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Resolves standard Windows environment directories for NvForge services.
-/// </summary>
 public sealed class WindowsEnvironmentPathProvider : IEnvironmentPathProvider
 {
     public string ProgramFiles =>

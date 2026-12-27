@@ -9,10 +9,6 @@ using NvForge.Core.Models;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// Inspects official NVIDIA driver installers via 7-Zip, strips bloat/telemetry modules,
-/// and sanitizes setup.cfg XML before launching the signed setup.exe.
-/// </summary>
 public sealed partial class DriverStripperService
 {
     public const long MaxSetupCfgBytes = 2 * 1024 * 1024;
@@ -443,7 +439,7 @@ public sealed partial class DriverStripperService
         }
 
         string normalizedSevenZipPath = sevenZipPath.Trim();
-        _logger.LogInfo("DriverStripper", $"Inspecting installer archive '{installerExePath}' via '{normalizedSevenZipPath}' (read-only)...");
+        _logger.LogInfo("DriverStripper", $"Inspecting installer archive '{installerExePath}' via '{normalizedSevenZipPath}'...");
 
         CommandExecutionResult listResult = await _commandRunner.RunAsync(
             normalizedSevenZipPath,
@@ -858,7 +854,7 @@ public sealed partial class DriverStripperService
             }
 
             _fileSystem.WriteAllText(setupCfgPath, sanitized.SanitizedXml);
-            _logger.LogInfo("DriverStripper", $"[OK] Sanitized setup.cfg ({removedCfgEntries.Count} entry(ies) removed).");
+            _logger.LogInfo("DriverStripper", $"Sanitized setup.cfg ({removedCfgEntries.Count} entry(ies) removed).");
         }
 
         if (_fileSystem.FileExists(setupExePath))
@@ -882,7 +878,7 @@ public sealed partial class DriverStripperService
             }
         }
 
-        _logger.LogInfo("DriverStripper", $"[OK] Clean driver package ready at '{outputDir}'.");
+        _logger.LogInfo("DriverStripper", $"Clean driver package ready at '{outputDir}'.");
 
         return new DriverStripperBuildResult(
             true,

@@ -17,7 +17,7 @@ public sealed class FanCurveSafetyPolicyTests
         Assert.True(FanCurveSafetyPolicy.TryClampPowerLimitMilliwatts(102.4, 60_000, 140_000, out uint mid));
         Assert.Equal(102_400u, mid);
 
-        // Regression check for uint overflow above ~4294.967 W.
+        // Guard against uint milliwatt overflow above ~4294.967 W.
         Assert.True(FanCurveSafetyPolicy.TryClampPowerLimitMilliwatts(4295.0, 60_000, 350_000, out uint overflow1));
         Assert.Equal(350_000u, overflow1);
         Assert.True(FanCurveSafetyPolicy.TryClampPowerLimitMilliwatts(5_000_000.0, 60_000, 350_000, out uint overflow2));

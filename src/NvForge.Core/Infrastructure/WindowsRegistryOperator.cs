@@ -3,9 +3,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// 64-bit Windows Registry implementation for read, snapshot export, DWORD update, and key-tree deletion.
-/// </summary>
 public sealed class WindowsRegistryOperator : IRegistryOperator
 {
     public bool KeyExists(RegistryHiveKind hive, string subKeyPath)

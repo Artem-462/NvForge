@@ -1,8 +1,5 @@
 namespace NvForge.Core.Experimental;
 
-/// <summary>
-/// Decodes NVML 64-bit clock throttle bitmasks into localized status pills.
-/// </summary>
 public static class NvmlThrottleReasonDecoder
 {
     public const ulong NoneMask = 0x0000000000000000UL;

@@ -5,10 +5,6 @@ using NvForge.Core.Services;
 
 namespace NvForge.Core.DriverCatalog;
 
-/// <summary>
-/// Deterministically maps detected GPU and Windows OS metadata to NVIDIA catalog series/product/OS IDs
-/// and compares installed vs latest driver versions.
-/// </summary>
 public static partial class NvidiaCatalogMatcher
 {
     private static readonly string[] VariantTokens =

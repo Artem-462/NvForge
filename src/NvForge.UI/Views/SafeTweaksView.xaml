@@ -89,7 +89,7 @@
             </Border>
         </StackPanel>
 
-        <!-- ==================== TAB 1: SYSTEM & GLOBAL PROFILE ==================== -->
+        <!-- Tab 1: System & Global Profile -->
         <ScrollViewer Grid.Row="1"
                       VerticalScrollBarVisibility="Auto"
                       Padding="24,0,24,24"
@@ -747,7 +747,7 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- ==================== TAB 2: PER-GAME PROFILES (NVAPI) ==================== -->
+        <!-- Tab 2: Per-Game Profiles -->
         <Grid Grid.Row="1"
               DataContext="{Binding GameProfiles}"
               Margin="24,0,24,20"

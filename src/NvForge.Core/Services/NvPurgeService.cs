@@ -9,10 +9,6 @@ using NvForge.Core.Models;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// NVIDIA-only driver uninstaller with Dry-Run simulation, Safe Mode checks,
-/// restore point integration, and Windows Update policy backup/restore.
-/// </summary>
 public sealed partial class NvPurgeService
 {
     public const string DriverSearchingRegistryPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching";
@@ -378,7 +374,7 @@ public sealed partial class NvPurgeService
                     RegistryHiveKind.LocalMachine,
                     DriverSearchingRegistryPath,
                     SearchOrderConfigValueName);
-                _logger.LogInfo("NvPurge", $@"[OK] Removed temporary SearchOrderConfig override from HKLM\{DriverSearchingRegistryPath}.");
+                _logger.LogInfo("NvPurge", $@"Removed temporary SearchOrderConfig override from HKLM\{DriverSearchingRegistryPath}.");
             }
             else
             {
@@ -388,7 +384,7 @@ public sealed partial class NvPurgeService
                     DriverSearchingRegistryPath,
                     SearchOrderConfigValueName,
                     restoreValue);
-                _logger.LogInfo("NvPurge", $@"[OK] Restored HKLM\{DriverSearchingRegistryPath}\{SearchOrderConfigValueName} = {restoreValue}.");
+                _logger.LogInfo("NvPurge", $@"Restored HKLM\{DriverSearchingRegistryPath}\{SearchOrderConfigValueName} = {restoreValue}.");
             }
 
             if (backup is not null)
@@ -461,7 +457,7 @@ public sealed partial class NvPurgeService
 
         if (result.IsSuccess)
         {
-            _logger.LogInfo("NvPurge", $"[OK] Executed bcdedit.exe {string.Join(' ', args)}. Reboot manually when ready.");
+            _logger.LogInfo("NvPurge", $"Executed bcdedit.exe {string.Join(' ', args)}. Reboot manually when ready.");
             return true;
         }
 
@@ -556,7 +552,7 @@ public sealed partial class NvPurgeService
             if (rp.Succeeded)
             {
                 restorePointCreated = true;
-                _logger.LogInfo("NvPurge", $"[OK] {rp.Message}");
+                _logger.LogInfo("NvPurge", $"{rp.Message}");
             }
             else
             {
@@ -603,7 +599,7 @@ public sealed partial class NvPurgeService
                 _fileSystem.CreateDirectory(_env.NvForgeBackupsDirectory);
                 _fileSystem.WriteAllText(candidateSnapshotPath, JsonSerializer.Serialize(snapshotPayload, JsonOptions));
                 snapshotPath = candidateSnapshotPath;
-                _logger.LogInfo("NvPurge", $"[OK] Exported pre-purge JSON snapshot to '{candidateSnapshotPath}'.");
+                _logger.LogInfo("NvPurge", $"Exported pre-purge JSON snapshot to '{candidateSnapshotPath}'.");
             }
             catch (Exception ex)
             {
@@ -653,7 +649,7 @@ public sealed partial class NvPurgeService
                     0);
 
                 wuPaused = true;
-                _logger.LogInfo("NvPurge", $@"[OK] Set HKLM\{DriverSearchingRegistryPath}\{SearchOrderConfigValueName} = 0 (original backed up).");
+                _logger.LogInfo("NvPurge", $@"Set HKLM\{DriverSearchingRegistryPath}\{SearchOrderConfigValueName} = 0 (original backed up).");
             }
             catch (Exception ex)
             {
@@ -699,7 +695,7 @@ public sealed partial class NvPurgeService
                 if (deleted)
                 {
                     servicesDeleted++;
-                    _logger.LogInfo("NvPurge", $"[OK] Stopped and deleted service '{svc.ServiceName}'.");
+                    _logger.LogInfo("NvPurge", $"Stopped and deleted service '{svc.ServiceName}'.");
                 }
                 else
                 {
@@ -735,7 +731,7 @@ public sealed partial class NvPurgeService
                 if (deleted)
                 {
                     tasksDeleted++;
-                    _logger.LogInfo("NvPurge", $"[OK] Deleted scheduled task '{task.TaskPath}'.");
+                    _logger.LogInfo("NvPurge", $"Deleted scheduled task '{task.TaskPath}'.");
                 }
                 else
                 {
@@ -786,7 +782,7 @@ public sealed partial class NvPurgeService
                 if (cmdResult.IsSuccess)
                 {
                     driversRemoved++;
-                    _logger.LogInfo("NvPurge", $"[OK] Removed driver package '{cleanInf}' ({pkg.DeviceName}).");
+                    _logger.LogInfo("NvPurge", $"Removed driver package '{cleanInf}' ({pkg.DeviceName}).");
                 }
                 else if (!cmdResult.TimedOut && cmdResult.ExitCode == PnpUtilRebootRequiredExitCode)
                 {
@@ -794,7 +790,7 @@ public sealed partial class NvPurgeService
                     driversPendingReboot++;
                     _logger.LogInfo(
                         "NvPurge",
-                        $"[OK] Removed driver package '{cleanInf}' ({pkg.DeviceName}); Windows requires a reboot to complete cleanup (pnputil exit 3010).");
+                        $"Removed driver package '{cleanInf}' ({pkg.DeviceName}); Windows requires a reboot to complete cleanup (pnputil exit 3010).");
                 }
                 else
                 {
@@ -850,7 +846,7 @@ public sealed partial class NvPurgeService
 
                 _logger.LogInfo(
                     "NvPurge",
-                    $"[OK] Processed '{dir.DirectoryPath}': deleted {cleanup.DeletedFiles} file(s) ({ByteSizeFormatter.FormatDetailed(cleanup.FreedBytes)}), skipped {cleanup.SkippedFiles}.");
+                    $"Processed '{dir.DirectoryPath}': deleted {cleanup.DeletedFiles} file(s) ({ByteSizeFormatter.FormatDetailed(cleanup.FreedBytes)}), skipped {cleanup.SkippedFiles}.");
             }
         }
 
@@ -883,7 +879,7 @@ public sealed partial class NvPurgeService
                     if (deleted)
                     {
                         registryDeleted++;
-                        _logger.LogInfo("NvPurge", $"[OK] Deleted registry key '{reg.DisplayPath}'.");
+                        _logger.LogInfo("NvPurge", $"Deleted registry key '{reg.DisplayPath}'.");
                     }
                     else
                     {

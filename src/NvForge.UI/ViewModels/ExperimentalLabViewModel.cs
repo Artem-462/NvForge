@@ -43,9 +43,6 @@ public sealed partial class ThrottlePillDisplayItem : ObservableObject
     public void Refresh() => OnPropertyChanged(nameof(Label));
 }
 
-/// <summary>
-/// ViewModel for the opt-in Experimental Lab NVML telemetry monitor and sub-tabs.
-/// </summary>
 public sealed partial class ExperimentalLabViewModel : ObservableObject, IDisposable
 {
     private const int SparklineCapacity = 60;

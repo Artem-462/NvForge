@@ -22,9 +22,6 @@ public enum DriverStudioTab
     CacheCleaner = 2
 }
 
-/// <summary>
-/// ViewModel for Driver Studio: NvPurge uninstaller, clean driver installer builder, and cache cleaner.
-/// </summary>
 public sealed partial class DriverStudioViewModel : ObservableObject, IDisposable
 {
     private readonly NvPurgeService _purgeService;
@@ -80,7 +77,6 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [NotifyPropertyChangedFor(nameof(DownloadSevenZipButtonText))]
     private bool _isDryRunMode = true;
 
-    // --- Tab A: NvPurge State ---
     [ObservableProperty]
     private bool _isPurgeBusy;
 
@@ -151,7 +147,6 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     private string _safeBootWarningMessage = string.Empty;
 
-    // --- Tab B: Clean Driver Installer State ---
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasInstallerSelected))]
     [NotifyPropertyChangedFor(nameof(CanInspectInstaller))]
@@ -225,7 +220,6 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     private bool _isStripperStatusError;
 
-    // --- Tab B: Official NVIDIA Driver Finder & Downloader State ---
     [ObservableProperty]
     private NvidiaDriverChannel _selectedDriverChannel = NvidiaDriverChannel.GameReady;
 
@@ -292,7 +286,6 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     private string _downloadedInstallerPath = string.Empty;
 
-    // --- Tab C: Cache Cleaner State ---
     [ObservableProperty]
     private bool _isCacheBusy;
 
@@ -520,10 +513,6 @@ public sealed partial class DriverStudioViewModel : ObservableObject, IDisposabl
         }
     }
 
-    /// <summary>
-    /// Stores detected local GPU and OS metadata without performing any network calls
-    /// and updates or clears any stale driver comparison badge immediately.
-    /// </summary>
     public void UpdateSystemContext(GpuInfo? gpu, WindowsSystemInfo? windows)
     {
         string? previousGpuName = _detectedGpu?.Name;

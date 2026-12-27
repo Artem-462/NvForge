@@ -3,9 +3,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Writes crash reports atomically to disk without throwing during failure handling.
-/// </summary>
 public static class CrashLogWriter
 {
     public const string CrashLogFileName = "last_crash.log";

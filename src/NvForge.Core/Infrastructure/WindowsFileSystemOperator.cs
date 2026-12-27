@@ -4,9 +4,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Safe filesystem operator that fails closed on reparse points/junctions and skips locked files.
-/// </summary>
 public sealed class WindowsFileSystemOperator : IFileSystemOperator
 {
     private const uint FileReadAttributes = 0x0080;
@@ -431,9 +428,7 @@ public sealed class WindowsFileSystemOperator : IFileSystemOperator
             errorMessages);
     }
 
-    /// <summary>
-    /// Fail-closed reparse-point check: returns true if the path cannot be inspected.
-    /// </summary>
+    // Returns true if the path is a reparse point or cannot be inspected.
     public static bool IsPathReparsePoint(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -451,9 +446,6 @@ public sealed class WindowsFileSystemOperator : IFileSystemOperator
         }
     }
 
-    /// <summary>
-    /// Checks the target path and every ancestor directory up to the volume root for reparse points.
-    /// </summary>
     public static bool HasReparsePointInPathOrAncestors(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))

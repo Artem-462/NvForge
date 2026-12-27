@@ -1,8 +1,5 @@
 namespace NvForge.Core.Abstractions;
 
-/// <summary>
-/// Provides canonical system and application directory paths, allowing safe redirection in tests.
-/// </summary>
 public interface IEnvironmentPathProvider
 {
     string ProgramFiles { get; }

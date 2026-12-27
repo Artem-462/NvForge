@@ -1,9 +1,5 @@
 namespace NvForge.Core.Experimental.Tuning;
 
-/// <summary>
-/// Power limit clamping, curve normalization, thermal safety floors,
-/// hysteresis evaluation, and preset definitions.
-/// </summary>
 public static class FanCurveSafetyPolicy
 {
     public const int MinPoints = 2;
@@ -30,10 +26,7 @@ public static class FanCurveSafetyPolicy
     public const int MaxHysteresisC = 10;
     public const int MaxRampDownStepPercent = 8;
 
-    /// <summary>
-    /// Computes the effective emergency thermal override threshold using the safer (lower)
-    /// value between 83 C and (shutdown threshold - 10 C) clamped to [70, 90] C.
-    /// </summary>
+    // Emergency threshold: min(83 C, shutdown - 10 C), clamped to [70, 90] C.
     public static int ComputeEmergencyTemperatureC(uint? shutdownThresholdC)
     {
         if (!shutdownThresholdC.HasValue || shutdownThresholdC.Value == 0)
@@ -49,10 +42,6 @@ public static class FanCurveSafetyPolicy
         return Math.Min(DefaultEmergencyTempC, (int)derived);
     }
 
-    /// <summary>
-    /// Strictly clamps a requested power limit in watts to VBIOS [minLimitMw, maxLimitMw].
-    /// Returns false if VBIOS constraints are missing, zero, inverted, or input is non-finite.
-    /// </summary>
     public static bool TryClampPowerLimitMilliwatts(
         double targetWatts,
         uint? minLimitMw,
@@ -77,10 +66,6 @@ public static class FanCurveSafetyPolicy
         return true;
     }
 
-    /// <summary>
-    /// Validates curve point count and ranges, sorts ascending by temperature,
-    /// and enforces monotonic non-decreasing fan speed.
-    /// </summary>
     public static FanCurveValidationResult ValidateAndNormalizeCurve(IReadOnlyList<FanCurvePoint>? points)
     {
         if (points is null || points.Count < MinPoints || points.Count > MaxPoints)
@@ -125,9 +110,6 @@ public static class FanCurveSafetyPolicy
         return new FanCurveValidationResult(true, string.Empty, normalized);
     }
 
-    /// <summary>
-    /// Returns the hard minimum safe fan speed percentage for the given GPU temperature.
-    /// </summary>
     public static int GetHardSafetyFloorPercent(int temperatureC, uint? shutdownThresholdC = null)
     {
         int emergencyTempC = ComputeEmergencyTemperatureC(shutdownThresholdC);
@@ -149,9 +131,6 @@ public static class FanCurveSafetyPolicy
         return MinFanPercent;
     }
 
-    /// <summary>
-    /// Linearly interpolates a normalized (sorted, monotonic) curve at the given temperature.
-    /// </summary>
     public static int EvaluateRawCurve(IReadOnlyList<FanCurvePoint> normalizedPoints, int temperatureC)
     {
         if (normalizedPoints.Count == 0)
@@ -188,10 +167,6 @@ public static class FanCurveSafetyPolicy
         return Math.Clamp(last.FanSpeedPercent, MinFanPercent, MaxFanPercent);
     }
 
-    /// <summary>
-    /// Evaluates a fan curve against current temperature with thermal safety floors,
-    /// emergency override, hysteresis on temperature drops, and ramp-down rate limiting.
-    /// </summary>
     public static FanCurveEvaluationResult Evaluate(
         IReadOnlyList<FanCurvePoint> points,
         int currentTempC,

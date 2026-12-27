@@ -2,9 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace NvForge.Core.Services;
 
-/// <summary>
-/// Read-only display adapter metadata obtained via DXGI.
-/// </summary>
 public sealed record DxgiAdapterRecord(
     string Description,
     uint VendorId,
@@ -12,9 +9,7 @@ public sealed record DxgiAdapterRecord(
     uint SubSystemId,
     ulong DedicatedVideoMemory);
 
-/// <summary>
-/// Read-only native DXGI adapter enumeration to obtain accurate >4 GB VRAM and PCI IDs.
-/// </summary>
+// Uses native DXGI enumeration for accurate >4 GB VRAM and PCI IDs.
 internal static class DxgiAdapterProbe
 {
     private const int DxgiErrorNotFound = unchecked((int)0x887A0002);

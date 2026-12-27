@@ -1,8 +1,5 @@
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Shared HTTP redirect validation, per-read idle timeout, and URL traversal helpers.
-/// </summary>
 public static class SafeHttpHelper
 {
     public const int DefaultMaxRedirects = 5;

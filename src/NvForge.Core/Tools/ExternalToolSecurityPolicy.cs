@@ -13,10 +13,6 @@ public sealed record ToolFileNameValidationResult(
     string? ValidatedFileName = null,
     string? FailureReason = null);
 
-/// <summary>
-/// Enforces strict HTTPS-only host allowlists, manual redirect boundary checks,
-/// and path-traversal-safe filenames for optional third-party helper tools.
-/// </summary>
 public static class ExternalToolSecurityPolicy
 {
     private const string PresentMonApiHost = "api.github.com";

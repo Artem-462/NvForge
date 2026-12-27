@@ -6,10 +6,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Experimental.Tuning;
 
-/// <summary>
-/// Manages session-only NVML power limit changes, software fan curve execution,
-/// telemetry failure watchdogs, crash recovery marker, and Auto fan restoration on exit.
-/// </summary>
 public sealed class GpuTuningService : IDisposable
 {
     public const int MaxConsecutiveReadFailures = 3;
@@ -93,9 +89,6 @@ public sealed class GpuTuningService : IDisposable
         }
     }
 
-    /// <summary>
-    /// Checks for a leftover manual fan lock marker from an unclean exit and restores hardware Auto when possible.
-    /// </summary>
     public bool RecoverFromUncleanShutdownIfNeeded()
     {
         if (string.IsNullOrWhiteSpace(_lockFilePath) || !File.Exists(_lockFilePath))
@@ -292,10 +285,6 @@ public sealed class GpuTuningService : IDisposable
         CancellationToken ct = default) =>
         Task.Run(() => ReadCapabilities(deviceIndex), ct);
 
-    /// <summary>
-    /// Stops any active curve loop and restores hardware Auto fan control if privileged and engaged.
-    /// Performs zero power limit writes and zero manual fan speed writes.
-    /// </summary>
     public Task<bool> RestoreHardwareAutoFansSafeAsync(
         uint deviceIndex = DefaultDeviceIndex,
         CancellationToken ct = default)
@@ -798,11 +787,6 @@ public sealed class GpuTuningService : IDisposable
             true, false, false, false, "Tuning_Status_RestoreSuccess", [], string.Empty);
     }
 
-    /// <summary>
-    /// Marks shutdown active, cancels the active curve loop, waits up to 2.5s for any in-flight tick to exit,
-    /// then restores hardware Auto fan control on all devices that entered manual mode.
-    /// Safe to call concurrently or re-entrantly from shutdown hooks.
-    /// </summary>
     public void EnsureSafeShutdown()
     {
         bool notifyUi = false;

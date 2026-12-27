@@ -3,6 +3,7 @@ using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Core.Tweaks;
+using NvForge.Core.Tweaks.GameProfiles;
 using NvForge.Tests.TestDoubles;
 using Xunit;
 
@@ -77,7 +78,7 @@ public sealed class SafeTweaksEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task LiveApplyAndRestoreBaseline_CreatesImmutableBaselineDrsBackupsAndRestoresExactPriorState()
+    public async Task LiveApplyAndRestoreBaseline_CreatesBaselineDrsBackupsAndRestoresExactPriorState()
     {
         // Seed fake ProgramData\NVIDIA Corporation\Drs\nvdrsdb0.bin & nvdrsdb1.bin
         string drsDir = Path.Combine(_env.ProgramData, "NVIDIA Corporation", "Drs");
@@ -276,7 +277,7 @@ public sealed class SafeTweaksEngineTests : IDisposable
         Assert.Equal(16396, NativeNvApiDrsClient.NvDrsApplicationV3Size);
         Assert.Equal(0x0003400Cu, NativeNvApiDrsClient.NvDrsApplicationVer3);
 
-        // Strictly read-only availability and Base Profile read probe wrapped safely.
+        // Live read probe against nvapi64.dll if present on the machine.
         using var client = new NativeNvApiDrsClient();
         NvApiDrsAvailability availability = client.ProbeAvailability();
         Assert.NotNull(availability);
@@ -293,6 +294,179 @@ public sealed class SafeTweaksEngineTests : IDisposable
                 Assert.True(res.Succeeded, $"Setting 0x{settingId:X8} failed with RawStatus={res.RawStatus}: {res.ErrorMessage}");
             }
         }
+    }
+
+    [Fact]
+    public void DriverProfileAndGameProfile_LowLatencyGracefullyDegradesOnDriverReturningMinus160()
+    {
+        var logger = new DiagnosticLogger();
+
+        // Driver reports auxiliary IDs 0x0005F543 / 0x10835000 unsupported (like driver 582.78).
+        var drs = new AuxiliaryRejectingDrsClient(advertiseUnsupported: true);
+        var globalService = new DriverProfileTweakService(drs, logger);
+
+        (bool changed, bool ok, string err) = globalService.Apply(
+            new SafeTweaksDesiredConfig { LowLatencyMode = LowLatencyModeOption.Ultra, PowerManagementMode = PowerManagementOption.PreferMaximumPerformance },
+            isDryRun: false);
+
+        Assert.True(changed);
+        Assert.True(ok, err);
+        Assert.Equal(1u, drs.BaseWritten[NvApiDrsSettingIds.MaxPreRenderedFrames]);
+        Assert.Equal(NvApiDrsSettingIds.PowerModePreferMax, drs.BaseWritten[NvApiDrsSettingIds.PowerManagementMode]);
+        Assert.DoesNotContain(NvApiDrsSettingIds.UltraLowLatencyCplState, drs.BaseWritten.Keys);
+
+        // Driver advertises supported, then returns -160 on write; retry fallback drops auxiliary IDs.
+        var drsRetry = new AuxiliaryRejectingDrsClient(advertiseUnsupported: false);
+        var globalServiceRetry = new DriverProfileTweakService(drsRetry, logger);
+        (_, bool retryOk, string retryErr) = globalServiceRetry.Apply(
+            new SafeTweaksDesiredConfig { LowLatencyMode = LowLatencyModeOption.Ultra, FrameRateLimitFps = 144 },
+            isDryRun: false);
+
+        Assert.True(retryOk, retryErr);
+        Assert.Equal(1u, drsRetry.BaseWritten[NvApiDrsSettingIds.MaxPreRenderedFrames]);
+        Assert.Equal(144u, drsRetry.BaseWritten[NvApiDrsSettingIds.FrameRateLimiterV3]);
+
+        var snapshots = new TweakSnapshotService(new WindowsFileSystemOperator(), _env, logger);
+        var gameService = new GameProfileService(drsRetry, snapshots, logger);
+        GameProfileApplyResult gameRes = gameService.ApplyGameProfile(
+            new DiscoveredGame { Name = "Test Game", ExecutableName = "testgame.exe" },
+            new GameProfileDesiredSettings { LowLatency = GameLowLatencyOption.Ultra, FrameRateLimitFps = 120 },
+            isDryRun: false);
+
+        Assert.True(gameRes.Succeeded, gameRes.SummaryMessage);
+        Assert.Equal(1u, drsRetry.LastGameWrite!.DwordSettingsToSet[NvApiDrsSettingIds.MaxPreRenderedFrames]);
+        Assert.Equal(120u, drsRetry.LastGameWrite!.DwordSettingsToSet[NvApiDrsSettingIds.FrameRateLimiterV3]);
+    }
+
+    [Fact]
+    public void DriverProfileTweakService_AllowsResettingExistingFpsCapAbove500BackToOff()
+    {
+        var drs = new FakeNvApiDrsClient();
+        drs.SeedDword(NvApiDrsSettingIds.FrameRateLimiterV3, 1000u);
+        var service = new DriverProfileTweakService(drs, new DiagnosticLogger());
+
+        (bool changed, bool ok, string err) = service.Apply(
+            new SafeTweaksDesiredConfig { FrameRateLimitFps = 0 },
+            isDryRun: false);
+
+        Assert.True(changed);
+        Assert.True(ok, err);
+        Assert.Null(drs.GetCurrentDword(NvApiDrsSettingIds.FrameRateLimiterV3));
+    }
+
+    [Fact]
+    public async Task TelemetryTweak_TreatsAbsentServiceAndTasksAsNoOpAndReportsFailuresOnInstalledService()
+    {
+        var reg = new FakeRegistryOperator();
+        var absentSvc = new FakeServiceOperator();
+        var emptyTasks = new FakeScheduledTaskOperator([]);
+        var tweak = new TelemetryTweak(reg, absentSvc, emptyTasks, new DiagnosticLogger());
+
+        bool changed = await tweak.ApplyAsync(disableTelemetry: true, isDryRun: false);
+        Assert.True(changed);
+        Assert.Equal(0, reg.GetValue(RegistryHiveKind.LocalMachine, TelemetryTweak.NvCplClientPath, TelemetryTweak.OptInOrOutValueName));
+
+        var failingSvc = new FailingTelemetryServiceOperator();
+        var failingTweak = new TelemetryTweak(new FakeRegistryOperator(), failingSvc, emptyTasks, new DiagnosticLogger());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            failingTweak.ApplyAsync(disableTelemetry: true, isDryRun: false));
+    }
+
+    [Fact]
+    public void HagsTweak_DefaultsToEnabledOnWin11AndDisabledOnWin10WhenValueAbsent()
+    {
+        var emptyReg = new FakeRegistryOperator();
+        var hagsWin11 = new HagsTweak(emptyReg, new DiagnosticLogger(), osBuildProvider: () => 22631);
+        var hagsWin10 = new HagsTweak(emptyReg, new DiagnosticLogger(), osBuildProvider: () => 19045);
+        Assert.True(hagsWin11.Inspect().IsEnabled);
+        Assert.False(hagsWin10.Inspect().IsEnabled);
+        Assert.False(hagsWin11.Apply(enableHags: true, isDryRun: false));
+    }
+
+    [Fact]
+    public void NativeNvApiDrsClient_DoubleDisposeAndPostDisposeCallsReturnCleanly()
+    {
+        var drs = new NativeNvApiDrsClient();
+        drs.Dispose();
+        drs.Dispose();
+
+        NvApiDrsAvailability drsAvail = drs.ProbeAvailability();
+        Assert.False(drsAvail.IsAvailable);
+        Assert.Equal("Disposed", drsAvail.StatusCode);
+        Assert.False(drs.IsSettingIdSupported(0x1057EB71u));
+        Assert.False(drs.WriteBaseProfileDwordSettings(new Dictionary<uint, uint>(), []).Succeeded);
+    }
+
+    private sealed class AuxiliaryRejectingDrsClient(bool advertiseUnsupported) : INvApiDrsClient
+    {
+        public Dictionary<uint, uint> BaseWritten { get; } = [];
+        public NvApiDrsProfileWriteRequest? LastGameWrite { get; private set; }
+
+        public NvApiDrsAvailability ProbeAvailability() => new(true, "OK", "Mock R582 DRS");
+
+        public bool IsSettingIdSupported(uint settingId) =>
+            !advertiseUnsupported || !NvApiDrsSettingIds.IsAuxiliaryLowLatencySettingId(settingId);
+
+        public IReadOnlyDictionary<uint, NvApiDrsSettingReadResult> ReadBaseProfileDwordSettings(IReadOnlyCollection<uint> settingIds) =>
+            settingIds.ToDictionary(id => id, _ => new NvApiDrsSettingReadResult(true, true, 0, 0, -160, string.Empty));
+
+        public NvApiDrsOperationResult WriteBaseProfileDwordSettings(
+            IReadOnlyDictionary<uint, uint> settingsToSet,
+            IReadOnlyCollection<uint> settingsToRestoreDefault)
+        {
+            foreach (uint id in settingsToSet.Keys)
+            {
+                if (NvApiDrsSettingIds.IsAuxiliaryLowLatencySettingId(id))
+                {
+                    return new NvApiDrsOperationResult(false, -160, $"NvAPI_DRS_SetSetting(0x{id:X8}) failed (-160).");
+                }
+            }
+
+            foreach ((uint k, uint v) in settingsToSet)
+            {
+                BaseWritten[k] = v;
+            }
+
+            return new NvApiDrsOperationResult(true, 0, "OK");
+        }
+
+        public NvApiDrsProfileSnapshot ReadProfileByApplication(string executableName, IReadOnlyCollection<uint> settingIdsToQuery) =>
+            new(false, string.Empty, false, [], new Dictionary<uint, NvApiDrsProfileSettingValue>(), -166, string.Empty);
+
+        public NvApiDrsProfileSnapshot ReadProfileByName(string profileName, IReadOnlyCollection<uint> settingIdsToQuery) =>
+            new(false, string.Empty, false, [], new Dictionary<uint, NvApiDrsProfileSettingValue>(), -163, string.Empty);
+
+        public IReadOnlyDictionary<string, NvApiDrsAppProfileSummary> QueryApplicationProfileSummaries(IReadOnlyCollection<string> executableNames, IReadOnlyCollection<uint> trackedSettingIds) =>
+            new Dictionary<string, NvApiDrsAppProfileSummary>();
+
+        public IReadOnlyList<string> EnumerateProfileNames(int maxCount = 5000) => [];
+
+        public NvApiDrsOperationResult WriteProfileSettings(NvApiDrsProfileWriteRequest request)
+        {
+            foreach (uint id in request.DwordSettingsToSet.Keys)
+            {
+                if (NvApiDrsSettingIds.IsAuxiliaryLowLatencySettingId(id))
+                {
+                    return new NvApiDrsOperationResult(false, -160, $"NvAPI_DRS_SetSetting(0x{id:X8}) failed (-160).");
+                }
+            }
+
+            LastGameWrite = request;
+            return new NvApiDrsOperationResult(true, 0, "OK");
+        }
+
+        public NvApiDrsOperationResult ResetProfileToGlobal(string executableName, string? profileName, IReadOnlyCollection<uint> settingIdsToDelete) =>
+            new(true, 0, "OK");
+    }
+
+    private sealed class FailingTelemetryServiceOperator : IServiceOperator
+    {
+        public WindowsServiceInfo? GetService(string serviceName) =>
+            new(serviceName, serviceName, "Running", "Auto");
+        public Task<bool> StartServiceAsync(string serviceName, TimeSpan timeout, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<bool> StopServiceAsync(string serviceName, TimeSpan timeout, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<bool> SetServiceStartModeAsync(string serviceName, string startMode, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<bool> DeleteServiceAsync(string serviceName, CancellationToken cancellationToken = default) => Task.FromResult(false);
     }
 }
 

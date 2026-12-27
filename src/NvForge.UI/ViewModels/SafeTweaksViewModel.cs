@@ -42,9 +42,6 @@ public sealed record MsiGpuDisplayItem(
     string DeviceInstanceId,
     string CurrentStatusText);
 
-/// <summary>
-/// ViewModel for Safe Tweaks, global NVAPI DRS settings, presets, and JSON rollback/profiles.
-/// </summary>
 public sealed partial class SafeTweaksViewModel : ObservableObject
 {
     private readonly SafeTweaksService _tweaksService;
@@ -106,7 +103,6 @@ public sealed partial class SafeTweaksViewModel : ObservableObject
     [ObservableProperty]
     private bool _showRebootRecommendation;
 
-    // --- Target Configuration Controls ---
     [ObservableProperty]
     private bool _targetEnableMsiMode;
 

@@ -1,4 +1,5 @@
 using NvForge.Core;
+using NvForge.Core.Infrastructure;
 using NvForge.Core.Logging;
 using NvForge.Core.Models;
 using NvForge.Core.Services;
@@ -113,5 +114,121 @@ public sealed class DiagnosticReportAndLoggerTests
         Assert.Null(AppVersionInfo.NormalizeVersionString("   "));
         Assert.Null(AppVersionInfo.NormalizeVersionString("+abc"));
         Assert.Equal(AppVersionInfo.FallbackVersion, AppVersionInfo.GetVersion(null));
+    }
+
+    [Fact]
+    public void DiagnosticLogger_Enforces5000EntryRingBufferCap()
+    {
+        var logger = new DiagnosticLogger();
+        for (int i = 1; i <= 5050; i++)
+        {
+            logger.LogInfo("Perf", $"Entry {i}");
+        }
+
+        IReadOnlyList<DiagnosticLogEntry> entries = logger.Entries;
+        Assert.Equal(DiagnosticLogger.MaxEntries, entries.Count);
+        Assert.Equal("Entry 51", entries[0].Message);
+        Assert.Equal("Entry 5050", entries[^1].Message);
+    }
+
+    [Fact]
+    public async Task DiagnosticLogger_MultiThreadedStressWithReentrantSubscriberDoesNotDeadlock()
+    {
+        var logger = new DiagnosticLogger();
+        int observed = 0;
+        int reentrantErrors = 0;
+
+        logger.EntryLogged += (_, _) =>
+        {
+            int count = Interlocked.Increment(ref observed);
+            if (count % 10 == 0)
+            {
+                try
+                {
+                    // Re-entering Entries inside EntryLogged would deadlock if the lock were still held.
+                    _ = logger.Entries.Count;
+                }
+                catch
+                {
+                    Interlocked.Increment(ref reentrantErrors);
+                }
+            }
+        };
+
+        const int threadCount = 16;
+        const int perThread = 400;
+        var tasks = new List<Task>(threadCount);
+
+        for (int t = 0; t < threadCount; t++)
+        {
+            int threadId = t;
+            tasks.Add(Task.Run(() =>
+            {
+                for (int i = 0; i < perThread; i++)
+                {
+                    logger.LogInfo($"T{threadId}", $"Msg {i}");
+                    if (i % 100 == 0)
+                    {
+                        _ = logger.ExportPlainText();
+                    }
+                }
+            }));
+        }
+
+        Task all = Task.WhenAll(tasks);
+        Task completed = await Task.WhenAny(all, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.Same(all, completed);
+        await all;
+
+        Assert.Equal(0, reentrantErrors);
+        Assert.Equal(threadCount * perThread, observed);
+        Assert.Equal(DiagnosticLogger.MaxEntries, logger.Entries.Count);
+    }
+
+    [Fact]
+    public void CrashLogWriter_WritesAtomicLastCrashLogAndHandlesInvalidPathsSafely()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"NvForge_CrashLogTests_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var env = new SandboxEnvironmentPathProvider(tempRoot);
+            Directory.CreateDirectory(env.LocalAppData);
+
+            string path = CrashLogWriter.GetDefaultCrashLogPath(env);
+            Assert.EndsWith(Path.Combine("NvForge", CrashLogWriter.CrashLogFileName), path, StringComparison.OrdinalIgnoreCase);
+
+            InvalidOperationException sampleEx;
+            try
+            {
+                throw new InvalidOperationException("Simulated boom");
+            }
+            catch (InvalidOperationException ex)
+            {
+                sampleEx = ex;
+            }
+
+            bool ok = CrashLogWriter.WriteAtomicCrashReport(path, "DispatcherUnhandledException", sampleEx);
+            Assert.True(ok);
+            Assert.True(File.Exists(path));
+
+            string content = File.ReadAllText(path);
+            Assert.Contains("TimestampUtc:", content, StringComparison.Ordinal);
+            Assert.Contains("Source: DispatcherUnhandledException", content, StringComparison.Ordinal);
+            Assert.Contains("System.InvalidOperationException: Simulated boom", content, StringComparison.Ordinal);
+            Assert.Contains(nameof(CrashLogWriter_WritesAtomicLastCrashLogAndHandlesInvalidPathsSafely), content, StringComparison.Ordinal);
+
+            Assert.False(CrashLogWriter.WriteAtomicCrashReport(string.Empty, "Test", sampleEx));
+            Assert.True(CrashLogWriter.IsFatalOrCorruptedStateException(new AccessViolationException()));
+            Assert.True(CrashLogWriter.IsFatalOrCorruptedStateException(new OutOfMemoryException()));
+            Assert.False(CrashLogWriter.IsFatalOrCorruptedStateException(new InvalidOperationException()));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
     }
 }

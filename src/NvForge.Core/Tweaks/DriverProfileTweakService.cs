@@ -3,9 +3,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tweaks;
 
-/// <summary>
-/// Reads and applies global NVIDIA Base Profile settings via <see cref="INvApiDrsClient"/>.
-/// </summary>
 public sealed class DriverProfileTweakService
 {
     public const int MinFpsCap = 30;
@@ -176,7 +173,7 @@ public sealed class DriverProfileTweakService
         {
             _logger.LogInfo(
                 "SafeTweaks.NVAPI",
-                $"[OK] Applied NVAPI DRS Base Profile changes ({toSet.Count} set, {toRestore.Count} restored to default).");
+                $"Applied NVAPI DRS Base Profile changes ({toSet.Count} set, {toRestore.Count} restored to default).");
             return (true, true, string.Empty);
         }
 
@@ -224,7 +221,7 @@ public sealed class DriverProfileTweakService
         NvApiDrsOperationResult opResult = WriteBaseProfileWithAuxiliaryFallback(toSet, toRestore);
         if (opResult.Succeeded)
         {
-            _logger.LogInfo("SafeTweaks.NVAPI", "[OK] Restored NVAPI DRS Base Profile baseline.");
+            _logger.LogInfo("SafeTweaks.NVAPI", "Restored NVAPI DRS Base Profile baseline.");
             return (true, true, string.Empty);
         }
 

@@ -48,4 +48,16 @@ public sealed class GpuArchitectureClassifierTests
         GpuArchitecture actual = GpuArchitectureClassifier.Classify("0x2684", "Unknown GPU");
         Assert.Equal(GpuArchitecture.AdaLovelace, actual);
     }
+
+    [Fact]
+    public void Classify_DistinguishesWorkstationQuadroHopperAndBlackwellDataCenter()
+    {
+        Assert.Equal(GpuArchitecture.AdaLovelace, GpuArchitectureClassifier.Classify((uint?)null, "NVIDIA RTX 5000 Ada Generation"));
+        Assert.Equal(GpuArchitecture.AdaLovelace, GpuArchitectureClassifier.Classify((uint?)null, "NVIDIA RTX 2000 Ada Generation"));
+        Assert.Equal(GpuArchitecture.Turing, GpuArchitectureClassifier.Classify((uint?)null, "NVIDIA Quadro RTX 5000"));
+        Assert.Equal(GpuArchitecture.Hopper, GpuArchitectureClassifier.Classify((uint?)null, "NVIDIA H100 PCIe"));
+        Assert.Equal(GpuArchitecture.Hopper, GpuArchitectureClassifier.Classify(0x2330u, "NVIDIA H200"));
+        Assert.Equal(GpuArchitecture.Blackwell, GpuArchitectureClassifier.Classify((uint?)null, "NVIDIA B200"));
+        Assert.Equal(GpuArchitecture.Blackwell, GpuArchitectureClassifier.Classify(0x2901u, "NVIDIA GB200"));
+    }
 }

@@ -1,3 +1,4 @@
+using NvForge.Core.DriverCatalog;
 using NvForge.Core.Services;
 using Xunit;
 
@@ -54,5 +55,18 @@ public sealed class NvidiaDriverVersionFormatterTests
     {
         string result = NvidiaDriverVersionFormatter.FormatBytes(bytes);
         Assert.Equal(expected, result);
+    }
+
+    [Theory]
+    [InlineData("10.0.19041.3636")]
+    [InlineData("10.0.22621.1")]
+    [InlineData("10.0.26100.1742")]
+    public void FormatDriverVersion_RejectsMicrosoftBasicDisplayVersions(string rawVersion)
+    {
+        Assert.Equal("Unknown", NvidiaDriverVersionFormatter.FormatDriverVersion(rawVersion));
+        Assert.True(NvidiaDriverVersionFormatter.IsMicrosoftBasicDisplayVersion(rawVersion));
+
+        (DriverComparisonStatus status, _) = NvidiaCatalogMatcher.EvaluateComparison(rawVersion, "582.78");
+        Assert.Equal(DriverComparisonStatus.Unknown, status);
     }
 }

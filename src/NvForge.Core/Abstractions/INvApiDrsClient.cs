@@ -1,16 +1,10 @@
 namespace NvForge.Core.Abstractions;
 
-/// <summary>
-/// Availability result for native NVAPI Driver Settings (DRS) access.
-/// </summary>
 public sealed record NvApiDrsAvailability(
     bool IsAvailable,
     string StatusCode,
     string Message);
 
-/// <summary>
-/// Source location of a setting value within the NVAPI DRS hierarchy.
-/// </summary>
 public enum NvApiDrsSettingLocation
 {
     NotFound = -1,
@@ -20,9 +14,6 @@ public enum NvApiDrsSettingLocation
     DefaultProfile = 3
 }
 
-/// <summary>
-/// Supported value types for NVAPI DRS profile settings.
-/// </summary>
 public enum NvApiDrsValueType
 {
     Dword = 0,
@@ -30,9 +21,6 @@ public enum NvApiDrsValueType
     UnicodeString = 2
 }
 
-/// <summary>
-/// Result of reading a single DWORD setting from the NVAPI DRS Base Profile.
-/// </summary>
 public sealed record NvApiDrsSettingReadResult(
     bool Succeeded,
     bool IsDefaultOrUnset,
@@ -41,9 +29,6 @@ public sealed record NvApiDrsSettingReadResult(
     int RawStatus,
     string ErrorMessage);
 
-/// <summary>
-/// Detailed setting entry read from an application-specific NVAPI DRS profile.
-/// </summary>
 public sealed record NvApiDrsProfileSettingValue(
     uint SettingId,
     NvApiDrsValueType ValueType,
@@ -58,9 +43,6 @@ public sealed record NvApiDrsProfileSettingValue(
     public bool IsUserOverride => IsDefinedInCurrentProfile && !IsPredefined;
 }
 
-/// <summary>
-/// Snapshot of an NVAPI DRS application profile and its tracked settings.
-/// </summary>
 public sealed record NvApiDrsProfileSnapshot(
     bool Found,
     string ProfileName,
@@ -70,9 +52,6 @@ public sealed record NvApiDrsProfileSnapshot(
     int RawStatus,
     string ErrorMessage);
 
-/// <summary>
-/// Lightweight summary describing whether an executable maps to an NVAPI DRS profile with user overrides.
-/// </summary>
 public sealed record NvApiDrsAppProfileSummary(
     string ExecutableName,
     bool HasProfile,
@@ -81,9 +60,6 @@ public sealed record NvApiDrsAppProfileSummary(
     bool HasActiveUserOverrides,
     int ActiveUserOverrideCount);
 
-/// <summary>
-/// Write request for creating or updating an application-specific NVAPI DRS profile.
-/// </summary>
 public sealed record NvApiDrsProfileWriteRequest(
     string? ProfileName,
     string ExecutableName,
@@ -94,17 +70,11 @@ public sealed record NvApiDrsProfileWriteRequest(
     IReadOnlyCollection<uint> SettingsToDelete,
     IReadOnlyDictionary<uint, string>? StringSettingsToSet = null);
 
-/// <summary>
-/// Result of mutating NVAPI DRS settings.
-/// </summary>
 public sealed record NvApiDrsOperationResult(
     bool Succeeded,
     int RawStatus,
     string Message);
 
-/// <summary>
-/// Abstracts native NVIDIA Driver Settings (DRS) read and write operations via nvapi64.dll.
-/// </summary>
 public interface INvApiDrsClient
 {
     NvApiDrsAvailability ProbeAvailability();

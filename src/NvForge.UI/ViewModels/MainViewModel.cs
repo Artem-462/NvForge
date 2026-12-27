@@ -18,9 +18,6 @@ using Wpf.Ui.Appearance;
 
 namespace NvForge.UI.ViewModels;
 
-/// <summary>
-/// Coordinates navigation, Dry-Run safety mode, theming, localization, and hardware views.
-/// </summary>
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly IHardwareDiagnosticService _diagnosticService;
@@ -422,7 +419,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             });
         });
 
-        _logger.LogInfo("Settings", $"Experimental Lab opt-in set to {(value ? "ON" : "OFF")}.");
+        _logger.LogInfo("Settings", $"Experimental Lab set to {(value ? "ON" : "OFF")}.");
 
         if (!value && CurrentSection == NavSection.ExperimentalLab)
         {

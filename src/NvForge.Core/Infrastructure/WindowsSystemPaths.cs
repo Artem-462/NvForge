@@ -1,8 +1,5 @@
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Resolves Windows system executables to fully qualified System32 or Windows directory paths.
-/// </summary>
 internal static class WindowsSystemPaths
 {
     public static string PnpUtil => ResolveSystem32Binary("pnputil.exe");

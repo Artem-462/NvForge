@@ -1,8 +1,5 @@
 namespace NvForge.Core.Experimental.Benchmarking;
 
-/// <summary>
-/// Downsamples large frame-time series while preserving local stutter maxima and generates WPF chart coordinates.
-/// </summary>
 public static class FrameTimeChartSampler
 {
     public const int DefaultTargetPoints = 240;

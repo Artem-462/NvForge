@@ -13,9 +13,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.UI.ViewModels;
 
-/// <summary>
-/// Editable control point item rendered both in the native fan curve graph and compact row editor.
-/// </summary>
 public sealed partial class FanCurvePointViewModel : ObservableObject
 {
     private const double DotRadius = 6.5;
@@ -61,9 +58,6 @@ public sealed partial class FanCurvePointViewModel : ObservableObject
         : $"{TemperatureC} °C -> {FanSpeedPercent}%";
 }
 
-/// <summary>
-/// ViewModel for session-only NVML power limit and software fan curve control.
-/// </summary>
 public sealed partial class PowerFanTuningViewModel : ObservableObject, IDisposable
 {
     private const double GraphMinTempC = FanCurveSafetyPolicy.MinTemperatureC;

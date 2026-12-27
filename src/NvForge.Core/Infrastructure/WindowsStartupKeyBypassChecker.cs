@@ -3,9 +3,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Detects Left Ctrl or Left Shift held down at logon to bypass startup tuning safely.
-/// </summary>
 public sealed class WindowsStartupKeyBypassChecker : IStartupKeyBypassChecker
 {
     private const int VkLShift = 0xA0;

@@ -1,8 +1,5 @@
 namespace NvForge.Core.Models;
 
-/// <summary>
-/// Categorized NVIDIA driver branch recommendation tier.
-/// </summary>
 public enum DriverBranchTier
 {
     CurrentGameReady = 0,
@@ -11,9 +8,6 @@ public enum DriverBranchTier
     NoNvidiaGpu = 3
 }
 
-/// <summary>
-/// Result of the Smart Driver Branch Advisor evaluation.
-/// </summary>
 public sealed record DriverBranchRecommendation
 {
     public DriverBranchTier Tier { get; init; }

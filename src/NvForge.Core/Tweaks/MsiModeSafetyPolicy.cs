@@ -3,9 +3,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Tweaks;
 
-/// <summary>
-/// Strict NVIDIA-only allowlist guard for PCIe MSI Mode registry mutations.
-/// </summary>
 public static partial class MsiModeSafetyPolicy
 {
     private const string EnumPrefix = @"SYSTEM\CurrentControlSet\Enum\";

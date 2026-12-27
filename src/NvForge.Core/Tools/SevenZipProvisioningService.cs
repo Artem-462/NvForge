@@ -6,11 +6,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tools;
 
-/// <summary>
-/// Downloads the official 7-Zip x64 MSI with HTTPS and SHA-256 verification,
-/// then extracts 7z.exe and 7z.dll without admin rights using msiexec /a into
-/// %LOCALAPPDATA%\NvForge\Tools\7-Zip\.
-/// </summary>
 public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
 {
     public const string PinnedVersion = "26.06";
@@ -54,10 +49,7 @@ public sealed class SevenZipProvisioningService : ISevenZipProvisioningService
     public string ToolsDirectory => Path.Combine(_env.LocalAppData, "NvForge", "Tools", "7-Zip");
     public string TargetExecutablePath => Path.Combine(ToolsDirectory, "7z.exe");
 
-    /// <summary>
-    /// Formats a raw msiexec /a argument string so TARGETDIR="&lt;dir&gt;" works when paths contain spaces.
-    /// ProcessStartInfo.ArgumentList wraps the entire TARGETDIR=... token in outer quotes, causing exit code 1639.
-    /// </summary>
+    // Raw msiexec /a string so TARGETDIR="<dir>" survives paths with spaces (ArgumentList causes exit code 1639).
     public static string BuildMsiAdminExtractArguments(string msiPath, string extractDirectory)
     {
         string cleanMsi = ValidateMsiPathArgument(msiPath, nameof(msiPath));

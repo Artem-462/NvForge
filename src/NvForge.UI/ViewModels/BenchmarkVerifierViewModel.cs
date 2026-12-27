@@ -27,9 +27,6 @@ public sealed record BenchmarkComparisonRow(
     bool IsPositiveDelta,
     bool IsNegativeDelta);
 
-/// <summary>
-/// ViewModel for the PresentMon A/B Tweak Verifier tab in Experimental Lab.
-/// </summary>
 public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisposable
 {
     private static readonly PointCollection EmptyPointCollection = CreateFrozenPointCollection(Array.Empty<SparklinePoint>());
@@ -247,7 +244,6 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
         ? _localization.GetString("Bench_DownloadPresentMonDryRunButton")
         : _localization.GetString("Bench_DownloadPresentMonButton");
 
-    // Run A formatted summary
     public string RunASourceDisplay => FormatSourceDisplay(_runA);
     public string RunAAppDisplay => FormatAppDisplay(_runA);
     public string RunAFramesDurationDisplay => FormatFramesDuration(_runA);
@@ -257,7 +253,6 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
     public string RunAStuttersDisplay => FormatStuttersDisplay(_runA);
     public string RunAFrameTimeDetailDisplay => FormatFrameTimeDetail(_runA);
 
-    // Run B formatted summary
     public string RunBSourceDisplay => FormatSourceDisplay(_runB);
     public string RunBAppDisplay => FormatAppDisplay(_runB);
     public string RunBFramesDurationDisplay => FormatFramesDuration(_runB);
@@ -267,7 +262,6 @@ public sealed partial class BenchmarkVerifierViewModel : ObservableObject, IDisp
     public string RunBStuttersDisplay => FormatStuttersDisplay(_runB);
     public string RunBFrameTimeDetailDisplay => FormatFrameTimeDetail(_runB);
 
-    // Verdict & warnings
     public bool IsVerdictImproved => _comparison?.Verdict == BenchmarkVerdict.Improved;
     public bool IsVerdictRegressed => _comparison?.Verdict == BenchmarkVerdict.Regressed;
     public bool IsVerdictNeutral => _comparison?.Verdict == BenchmarkVerdict.NoMeasurableDifference;

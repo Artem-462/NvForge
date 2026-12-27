@@ -3,9 +3,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Tweaks;
 
-/// <summary>
-/// Orchestrates Safe Tweaks inspection, baseline/DRS backup, Dry-Run-guarded application, and one-click rollback.
-/// </summary>
 public sealed class SafeTweaksService
 {
     private readonly MsiModeTweak _msiTweak;
@@ -70,7 +67,7 @@ public sealed class SafeTweaksService
 
     private async Task<SafeTweaksSystemState> ScanInternalAsync(CancellationToken cancellationToken)
     {
-        _logger.LogInfo("SafeTweaks", "Scanning system tweaks and NVAPI global driver profile (read-only)...");
+        _logger.LogInfo("SafeTweaks", "Scanning system tweaks and NVAPI global profile...");
 
         Task<MsiModeTweakState> msiTask = _msiTweak.InspectAsync(cancellationToken);
         Task<TelemetryTweakState> telemetryTask = _telemetryTweak.InspectAsync(cancellationToken);

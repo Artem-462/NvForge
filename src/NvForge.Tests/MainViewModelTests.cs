@@ -1,3 +1,4 @@
+using System.Windows.Threading;
 using NvForge.Core.Abstractions;
 using NvForge.Core.DriverCatalog;
 using NvForge.Core.Experimental;
@@ -97,6 +98,139 @@ public sealed class MainViewModelTests : IDisposable
         mainVm.ClearLogsCommand.Execute(null);
         Assert.Empty(mainVm.LogEntries);
         Assert.Empty(mainVm.RecentLogEntries);
+    }
+
+    [Fact]
+    public async Task ConcurrentBackgroundLogging_CoalescesWithoutBlocking()
+    {
+        LocalizationService loc = CreateRepoLocalizationService();
+        var logger = new DiagnosticLogger();
+        var env = new SandboxEnvironmentPathProvider(_tempRoot);
+        var fs = new WindowsFileSystemOperator();
+        var priv = new FakePrivilegeChecker(isAdmin: false);
+        var boot = new FakeBootModeProvider(WindowsBootMode.Normal);
+        var runner = new FakeCommandRunner();
+        var shell = new NoOpShellLauncher();
+        var reg = new FakeRegistryOperator();
+        var svc = new FakeServiceOperator();
+        var tasks = new FakeScheduledTaskOperator([]);
+        var drs = new FakeNvApiDrsClient();
+        var nvml = new FakeNvmlClient(new NvmlAvailability(false, "Unavailable", "Offline"), null);
+        var settings = new AppSettingsService(fs, env, logger);
+
+        var readyTcs = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
+        MainViewModel? mainVm = null;
+        Dispatcher? staDispatcher = null;
+        Exception? threadError = null;
+
+        var uiThread = new Thread(() =>
+        {
+            try
+            {
+                staDispatcher = Dispatcher.CurrentDispatcher;
+                mainVm = new MainViewModel(
+                    new QueuedDiagnosticService(new SystemDiagnosticReport()),
+                    new DriverStudioViewModel(
+                        new NvPurgeService(new FakePnpDriverEnumerator([]), svc, tasks, reg, fs, runner, boot, new FakeRestorePointProvider(), priv, env, logger),
+                        new DriverStripperService(runner, fs, env, logger),
+                        new CacheCleanerService(fs, priv, env, logger),
+                        new StaticCatalogService(null),
+                        new StaticDownloadService(),
+                        shell,
+                        boot,
+                        priv,
+                        loc,
+                        logger,
+                        settingsService: settings),
+                    new SafeTweaksViewModel(
+                        new SafeTweaksService(new FakePciDeviceEnumerator([]), reg, svc, tasks, drs, fs, env, priv, logger),
+                        new GameProfilesViewModel(
+                            new GameDiscoveryService(reg, fs, env, logger),
+                            new GameProfileService(drs, new TweakSnapshotService(fs, env, logger), logger),
+                            fs,
+                            loc,
+                            logger),
+                        loc,
+                        logger),
+                    new ExperimentalLabViewModel(
+                        new NvmlTelemetryService(nvml, ownsClient: false),
+                        new BenchmarkVerifierViewModel(
+                            new PresentMonCsvParser(logger),
+                            new PresentMonCaptureService(runner, fs, priv, env, logger),
+                            settings,
+                            shell,
+                            priv,
+                            loc,
+                            logger),
+                        new PowerFanTuningViewModel(new GpuTuningService(nvml, priv, logger), new NvmlTelemetryService(nvml, ownsClient: false), priv, loc, logger, staDispatcher),
+                        loc,
+                        logger,
+                        staDispatcher),
+                    settings,
+                    logger,
+                    loc,
+                    staDispatcher);
+
+                readyTcs.SetResult(staDispatcher);
+                Dispatcher.Run();
+            }
+            catch (Exception ex)
+            {
+                threadError = ex;
+                readyTcs.TrySetException(ex);
+            }
+            finally
+            {
+                mainVm?.Dispose();
+            }
+        })
+        {
+            IsBackground = true
+        };
+        uiThread.SetApartmentState(ApartmentState.STA);
+        uiThread.Start();
+
+        Dispatcher dispatcher = await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            // Block background producers while the UI thread is busy; synchronous Dispatcher.Invoke would deadlock.
+            var releaseUiGate = new ManualResetEventSlim(false);
+            var uiBlockedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = dispatcher.InvokeAsync(() =>
+            {
+                uiBlockedTcs.SetResult(true);
+                releaseUiGate.Wait(TimeSpan.FromSeconds(5));
+            }, DispatcherPriority.Send);
+
+            await uiBlockedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Task producers = Task.WhenAll(Enumerable.Range(0, 6).Select(t => Task.Run(() =>
+            {
+                for (int i = 0; i < 50; i++)
+                {
+                    logger.LogInfo($"BG{t}", $"Burst {i}");
+                }
+            })));
+
+            Task finished = await Task.WhenAny(producers, Task.Delay(TimeSpan.FromSeconds(5)));
+            Assert.Same(producers, finished);
+            await producers;
+
+            releaseUiGate.Set();
+
+            var drainedTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = dispatcher.InvokeAsync(() => drainedTcs.SetResult(mainVm!.LogCount), DispatcherPriority.ApplicationIdle);
+            int drainedCount = await drainedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(300, drainedCount);
+            Assert.Equal(6, mainVm!.RecentLogEntries.Count);
+            Assert.Null(threadError);
+        }
+        finally
+        {
+            dispatcher.InvokeShutdown();
+            uiThread.Join(TimeSpan.FromSeconds(5));
+        }
     }
 
     private MainViewModel CreateMainViewModel(

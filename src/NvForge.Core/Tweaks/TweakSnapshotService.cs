@@ -17,9 +17,6 @@ public sealed record BaselineLoadResult(
     TweakBaselineSnapshot? Snapshot,
     string? ErrorMessage = null);
 
-/// <summary>
-/// Persists initial Safe Tweaks baseline snapshots, timestamped history snapshots, and NVIDIA DRS binary backups.
-/// </summary>
 public sealed class TweakSnapshotService
 {
     public const string BaselineFileName = "tweaks_baseline.json";
@@ -108,11 +105,11 @@ public sealed class TweakSnapshotService
         if (!HasBaseline())
         {
             _fileSystem.WriteAllText(BaselineFilePath, json);
-            _logger.LogInfo("SafeTweaks.Backup", $"[OK] Created immutable initial baseline snapshot at '{BaselineFilePath}'.");
+            _logger.LogInfo("SafeTweaks.Backup", $"Created initial baseline snapshot at '{BaselineFilePath}'.");
         }
 
         _fileSystem.WriteAllText(snapshotPath, json);
-        _logger.LogInfo("SafeTweaks.Backup", $"[OK] Saved timestamped tweak snapshot to '{snapshotPath}'.");
+        _logger.LogInfo("SafeTweaks.Backup", $"Saved timestamped tweak snapshot to '{snapshotPath}'.");
         return (BaselineFilePath, snapshotPath);
     }
 
@@ -155,7 +152,7 @@ public sealed class TweakSnapshotService
             return null;
         }
 
-        _logger.LogInfo("SafeTweaks.Backup", $"[OK] Backed up {copied} NVIDIA DRS database file(s) to '{backupDir}'.");
+        _logger.LogInfo("SafeTweaks.Backup", $"Backed up {copied} NVIDIA DRS database file(s) to '{backupDir}'.");
         return backupDir;
     }
 

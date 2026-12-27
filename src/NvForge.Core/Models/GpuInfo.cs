@@ -1,8 +1,5 @@
 namespace NvForge.Core.Models;
 
-/// <summary>
-/// Detailed read-only information about the primary display adapter.
-/// </summary>
 public sealed record GpuInfo
 {
     public bool IsDetected { get; init; }

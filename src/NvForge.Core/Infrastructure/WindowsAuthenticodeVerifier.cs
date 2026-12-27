@@ -4,9 +4,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Verifies PE Authenticode signatures via wintrust.dll WinVerifyTrust and checks exact signer CN.
-/// </summary>
 public sealed class WindowsAuthenticodeVerifier : IAuthenticodeVerifier
 {
     private const uint WtdUiNone = 2;
@@ -141,9 +138,6 @@ public sealed class WindowsAuthenticodeVerifier : IAuthenticodeVerifier
         }
     }
 
-    /// <summary>
-    /// Compares the certificate subject's CN RDN exactly against the expected publisher name.
-    /// </summary>
     public static bool MatchesExpectedPublisher(
         X500DistinguishedName subjectName,
         string expectedPublisherName,

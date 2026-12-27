@@ -6,9 +6,6 @@ using NvForge.Core.Logging;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Creates, queries, and removes the strictly fixed <c>\NvForge\StartupTuning</c> logon task via schtasks.exe.
-/// </summary>
 public sealed class WindowsStartupTaskManager : IStartupTaskManager
 {
     public const string StartupTaskName = @"\NvForge\StartupTuning";
@@ -149,7 +146,7 @@ public sealed class WindowsStartupTaskManager : IStartupTaskManager
             new XElement(TaskNs + "Task",
                 new XAttribute("version", "1.2"),
                 new XElement(TaskNs + "RegistrationInfo",
-                    new XElement(TaskNs + "Description", "Opt-in NvForge logon startup tuning with BSOD/crash auto-reset.")),
+                    new XElement(TaskNs + "Description", "Re-applies saved NvForge power limit or fan curve at logon with automatic crash reset.")),
                 new XElement(TaskNs + "Triggers", logonTrigger),
                 new XElement(TaskNs + "Principals", principal),
                 new XElement(TaskNs + "Settings",

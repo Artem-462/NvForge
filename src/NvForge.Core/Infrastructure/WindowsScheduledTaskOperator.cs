@@ -4,9 +4,6 @@ using NvForge.Core.Abstractions;
 
 namespace NvForge.Core.Infrastructure;
 
-/// <summary>
-/// Enumerates Windows scheduled tasks via language-independent WMI/filesystem inspection and deletes verified tasks via schtasks.exe.
-/// </summary>
 public sealed partial class WindowsScheduledTaskOperator : IScheduledTaskOperator
 {
     private readonly ISystemCommandRunner _commandRunner;

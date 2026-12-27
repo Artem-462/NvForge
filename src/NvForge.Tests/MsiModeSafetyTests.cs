@@ -39,7 +39,7 @@ public sealed class MsiModeSafetyTests
     }
 
     [Fact]
-    public async Task InspectAndApply_StrictlyRejectsNonNvidiaAndNonDisplayDevicesWithZeroRegistryWrites()
+    public async Task InspectAndApply_RejectsNonNvidiaAndNonDisplayDevicesWithZeroRegistryWrites()
     {
         var pciDevices = new FakePciDeviceEnumerator(
         [
