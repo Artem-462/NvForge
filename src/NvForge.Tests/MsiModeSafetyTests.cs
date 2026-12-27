@@ -32,10 +32,10 @@ public sealed class MsiModeSafetyTests
     [InlineData(@"PCI\VEN_10DE&DEV_2786/4&1234&0&0008")]
     [InlineData(@"HKLM\SOFTWARE\Microsoft\Windows")]
     [InlineData(@"PCI\VEN_10DE&DEV_2786\4&1234;calc.exe")]
-    public void IsValidNvidiaPciInstanceId_RejectsNonNvidiaAndAdversarialPaths(string adversarialId)
+    public void IsValidNvidiaPciInstanceId_RejectsNonNvidiaAndMalformedPaths(string invalidId)
     {
-        Assert.False(MsiModeSafetyPolicy.IsValidNvidiaPciInstanceId(adversarialId));
-        Assert.False(MsiModeSafetyPolicy.TryBuildValidatedRegistryPaths(adversarialId, out _, out _));
+        Assert.False(MsiModeSafetyPolicy.IsValidNvidiaPciInstanceId(invalidId));
+        Assert.False(MsiModeSafetyPolicy.TryBuildValidatedRegistryPaths(invalidId, out _, out _));
     }
 
     [Fact]
@@ -60,7 +60,7 @@ public sealed class MsiModeSafetyTests
         Assert.Equal("NVIDIA GeForce RTX 4070", state.Devices[0].DeviceName);
         Assert.Equal(4, state.RejectedUnsafeDeviceCount);
 
-        // Adversarial direct Apply with forged non-NVIDIA / traversal entries must write zero times for those entries.
+        // Direct Apply with non-NVIDIA or traversal entries must not write to the registry.
         var tamperedTargets = new List<MsiModeDeviceState>
         {
             new(@"PCI\VEN_8086&DEV_A780\3&11583659&0&10", "Intel Spoof", "Intel", false, null, MsiDevicePriority.Undefined, null),

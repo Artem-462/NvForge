@@ -87,7 +87,7 @@ public sealed class WindowsFileSystemOperator : IFileSystemOperator
                     }
                     catch
                     {
-                        // Ignore inaccessible file metadata during read-only scan.
+                        // Ignore inaccessible file metadata.
                     }
                 }
 
@@ -101,7 +101,7 @@ public sealed class WindowsFileSystemOperator : IFileSystemOperator
             }
             catch
             {
-                // Ignore protected subdirectories during read-only scan.
+                // Ignore protected subdirectories.
             }
         }
 

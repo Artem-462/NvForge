@@ -70,7 +70,7 @@ public sealed partial class NvPurgeService
 
     private async Task<NvPurgePlan> ScanPurgePlanCoreAsync(CancellationToken cancellationToken)
     {
-        _logger.LogInfo("NvPurge", "Scanning NVIDIA driver footprint in read-only mode...");
+        _logger.LogInfo("NvPurge", "Scanning NVIDIA driver footprint...");
 
         WindowsBootMode bootMode = _bootModeProvider.GetBootMode();
         bool isAdmin = _privilegeChecker.IsAdministrator();
@@ -239,7 +239,7 @@ public sealed partial class NvPurgeService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("NvPurge", $"Read-only manage-bde BitLocker check failed for {driveLetter}: {ex.Message}");
+            _logger.LogWarning("NvPurge", $"manage-bde BitLocker check failed for {driveLetter}: {ex.Message}");
         }
 
         try

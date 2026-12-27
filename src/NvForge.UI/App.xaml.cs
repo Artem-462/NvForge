@@ -324,7 +324,7 @@ public partial class App : Application
         _catalogService?.Dispose();
         _catalogHttpClient?.Dispose();
         _downloadHttpClient?.Dispose();
-        // Dispose NVML strictly last so fan restoration always executes against a live handle.
+        // Dispose NVML last so fan restoration runs against a live handle.
         _nvmlClient?.Dispose();
 
         if (_singleInstanceMutex is not null)

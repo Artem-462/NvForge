@@ -228,7 +228,7 @@ public sealed class GameDiscoveryService
                     }
                     catch
                     {
-                        // Skip unreadable or malformed Steam manifest safely.
+                        // Skip unreadable or malformed Steam manifest.
                     }
                 }
             }
@@ -324,7 +324,7 @@ public sealed class GameDiscoveryService
                 }
                 catch
                 {
-                    // Skip malformed Epic manifest safely.
+                    // Skip malformed Epic manifest.
                 }
             }
         }
@@ -667,7 +667,7 @@ public sealed class GameDiscoveryService
             }
             catch
             {
-                // Ignore inaccessible subdirectories during read-only scan.
+                // Ignore inaccessible subdirectories.
             }
         }
 

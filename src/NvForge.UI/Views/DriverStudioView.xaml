@@ -412,7 +412,7 @@
                         </ui:Card>
                     </Grid>
 
-                    <!-- Execution Steps & Safeguards Checklist -->
+                    <!-- Cleanup steps -->
                     <ui:Card Margin="0,0,0,14">
                         <StackPanel>
                             <TextBlock Text="{loc:Loc NvPurge_StepsCardTitle}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,10" />

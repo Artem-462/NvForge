@@ -52,7 +52,7 @@ public sealed class SystemCrashEventReader : ISystemCrashEventReader
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("Tuning.StartupGuard", $"Read-only System Event Log check failed: {ex.Message}");
+            _logger.LogWarning("Tuning.StartupGuard", $"System Event Log check failed: {ex.Message}");
             return Array.Empty<SystemCrashEventRecord>();
         }
     }
@@ -121,7 +121,7 @@ public sealed class SystemCrashEventReader : ISystemCrashEventReader
                 continue;
             }
 
-            // Strictly newer than LastAppliedUtc so historical crashes do not false-trip.
+            // Ignore events older than LastAppliedUtc.
             if (timeCreatedUtc <= normalizedSince)
             {
                 continue;

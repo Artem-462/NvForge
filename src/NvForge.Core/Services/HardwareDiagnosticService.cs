@@ -32,7 +32,7 @@ public sealed partial class HardwareDiagnosticService : IHardwareDiagnosticServi
 
     private SystemDiagnosticReport CollectDiagnosticsInternal(CancellationToken cancellationToken)
     {
-        _logger.LogInfo("Diagnostics", "Starting read-only hardware and Windows diagnostics scan...");
+        _logger.LogInfo("Diagnostics", "Starting hardware and Windows diagnostics scan...");
 
         cancellationToken.ThrowIfCancellationRequested();
         IReadOnlyList<DxgiAdapterRecord> dxgiAdapters = ProbeDxgiAdapters();

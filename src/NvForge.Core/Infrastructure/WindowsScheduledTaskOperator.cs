@@ -129,7 +129,7 @@ public sealed partial class WindowsScheduledTaskOperator : IScheduledTaskOperato
         }
         catch
         {
-            // Fall back to read-only inspection of %SystemRoot%\System32\Tasks without parsing localized CLI output.
+            // Fall back to scanning %SystemRoot%\System32\Tasks directly without parsing localized CLI output.
         }
 
         string tasksDir = Path.Combine(_env.SystemRoot, "System32", "Tasks");

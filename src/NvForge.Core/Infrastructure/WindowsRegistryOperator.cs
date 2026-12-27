@@ -150,7 +150,7 @@ public sealed class WindowsRegistryOperator : IRegistryOperator
             }
             catch
             {
-                // Skip unreadable subkeys gracefully during snapshot export.
+                // Skip unreadable subkeys during snapshot export.
             }
         }
     }

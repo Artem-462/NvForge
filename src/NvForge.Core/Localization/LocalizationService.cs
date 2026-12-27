@@ -143,7 +143,7 @@ public sealed class LocalizationService : ILocalizationService
             }
             catch
             {
-                // Gracefully return an empty dictionary so the caller falls back cleanly.
+                // Return empty so caller falls back to English.
             }
         }
 

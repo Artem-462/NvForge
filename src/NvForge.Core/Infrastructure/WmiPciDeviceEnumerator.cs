@@ -88,7 +88,7 @@ public sealed class WmiPciDeviceEnumerator : IPciDeviceEnumerator
         }
         catch
         {
-            // Return empty safely if WMI is unavailable.
+            // Return empty if WMI is unavailable.
         }
 
         return results;

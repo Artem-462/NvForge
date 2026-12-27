@@ -74,7 +74,7 @@ internal static class DxgiAdapterProbe
         }
         catch
         {
-            // Fall back cleanly to WMI/Registry if DXGI is unavailable (e.g., headless environments).
+            // Fall back to WMI/Registry if DXGI is unavailable (headless sessions).
         }
         finally
         {

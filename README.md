@@ -28,7 +28,7 @@ I built this so I didn't have to keep juggling DDU, NVCleanstall, NVIDIA Profile
 ![NvForge PresentMon A/B Tweak Verifier](docs/screenshots/ab_tweak_verifier.png)
 
 ### Power & Fan Control
-![NvForge Safe Power & Fan Control](docs/screenshots/power_fan_control.png)
+![NvForge Power & Fan Control](docs/screenshots/power_fan_control.png)
 
 ## What It Does
 
@@ -38,7 +38,7 @@ Reads primary and secondary GPU details via WMI, DXGI (accurate VRAM above 4 GB)
 ### Driver Studio
 - **Driver Finder & Downloader** queries `nvidia.com` only when you click Check, downloads directly into a `.part` file with cancel support, verifies Authenticode signatures, and passes the installer straight into the stripper.
 - **NvPurge** uninstalls NVIDIA driver packages, services, scheduled tasks, folders, and registry keys. It combines WMI `Win32_PnPSignedDriver` and `pnputil /enum-drivers` so orphaned `oem*.inf` DriverStore packages still show up (and still works in Safe Mode when WMI is stopped). Before touching anything, it checks Safe Mode and BitLocker status for BCD changes, creates a System Restore Point and JSON snapshot, and pauses/restores Windows Update driver installs (`SearchOrderConfig`).
-- **Clean Driver Installer** unpacks an official NVIDIA `.exe` with `7z.exe` / `7za.exe` (or downloads a SHA-256 verified portable 7-Zip copy), keeps `Display.Driver`, `NVI2`, and whichever optional modules you pick, strips telemetry/extra packages, and rewrites `setup.cfg` cleanly.
+- **Clean Driver Installer** unpacks an official NVIDIA `.exe` with `7z.exe` / `7za.exe` (or downloads a SHA-256 verified portable 7-Zip copy), keeps `Display.Driver`, `NVI2`, and whichever optional modules you pick, strips telemetry/extra packages, and rewrites `setup.cfg`.
 - **Cache Cleaner** scans and clears `%LOCALAPPDATA%\NVIDIA\DXCache`, `GLCache`, `NV_Cache`, optional `D3DSCache`, and `C:\NVIDIA` while skipping locked files.
 
 ### Safe Tweaks & Per-Game NVAPI Profiles
@@ -46,7 +46,7 @@ Handles reversible Windows tweaks - PCIe MSI Mode (NVIDIA `PCI\VEN_10DE` display
 
 The driver profile tabs talk directly to `nvapi64.dll` via `nvapi_QueryInterface`. You can edit global Low Latency Mode, Frame Rate Limiter V3 (`Off` or `30-500` FPS), Power Management Mode, and Shader Cache Size. Per-game profiles scan installed Steam/Epic/custom games, edit per-exe overrides, and import/export `.nip` XML files compatible with NVIDIA Profile Inspector.
 
-Before the first live change, NvForge saves `tweaks_baseline.json` and backs up `nvdrsdb0.bin` / `nvdrsdb1.bin` so you can roll back cleanly (leaving current MSI Mode alone if a backup is missing or damaged). Settings can also be exported/imported as `.json`.
+Before the first live change, NvForge saves `tweaks_baseline.json` and backs up `nvdrsdb0.bin` / `nvdrsdb1.bin` so you can roll back (leaving current MSI Mode alone if a backup is missing or damaged). Settings can also be exported/imported as `.json`.
 
 ### Experimental Lab
 Hidden by default; turn it on under **About -> Experimental Lab** (`%LOCALAPPDATA%\NvForge\settings.json`).
@@ -65,13 +65,13 @@ Hidden by default; turn it on under **About -> Experimental Lab** (`%LOCALAPPDAT
 
 Official binaries are built from this repo by [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
-### Release v0.6.0 Verification
+### Release v0.6.1 Verification
 
-- **File:** `NvForge.exe` (`74,859,825` bytes)
-- **SHA-256:** `5340b6d1b5eb4558b1c4b4b0c5e683bcc75e6b86a09f715097d206388b5baf55`
-- **VirusTotal:** [1/69 detections](https://www.virustotal.com/gui/file/5340b6d1b5eb4558b1c4b4b0c5e683bcc75e6b86a09f715097d206388b5baf55) - single heuristic false positive from `Bkav Pro` (`W32.Malware.CF4C1D74`) on the unsigned `.NET 8` single-file binary; 68/69 engines report clean (including Microsoft Defender, BitDefender, Kaspersky, ESET-NOD32, CrowdStrike Falcon, and Malwarebytes).
+- **File:** `NvForge.exe` (`74,859,300` bytes)
+- **SHA-256:** `77fc251c42c486d75953f5301986db5bd06413b5519b602095bb1413ca259d7e`
+- **VirusTotal:** [1/70 detections](https://www.virustotal.com/gui/file/77fc251c42c486d75953f5301986db5bd06413b5519b602095bb1413ca259d7e) - single heuristic false positive from `Bkav Pro` (`W32.Malware.DC9B1119`) on the unsigned `.NET 8` single-file binary; 69/70 engines report clean (including Microsoft Defender, BitDefender, Kaspersky, ESET-NOD32, CrowdStrike Falcon, and Malwarebytes).
 
-![VirusTotal Report v0.6.0](docs/screenshots/virustotal_v0.6.0.png)
+![VirusTotal Report v0.6.1](docs/screenshots/virustotal_v0.6.1.png)
 
 Every release on the [Releases page](https://github.com/Artem-462/NvForge/releases) also includes `SHA256SUMS.txt`. Check locally with PowerShell:
 
@@ -108,7 +108,7 @@ NvForge.sln
 
 ## Planned
 
-- Guided V/F curve undervolt watchdog with stability fallback
+- Guided V/F curve undervolt with automatic fallback
 - Code-signed release builds
 
 ## License
